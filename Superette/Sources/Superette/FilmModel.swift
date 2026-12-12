@@ -90,11 +90,18 @@ final class FilmModel {
                 let f = try await Film(plan: url)
                 film = f
                 recipe = f.recipe
+                committed = f.recipe
+                undoStack = []
+                redoStack = []
                 shown = nil
                 thumbnails = [:]
                 frame = min(frame, f.plan.frames - 1)
                 requestFrame()
                 refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
+                if goToFlagAfterOpen {
+                    goToFlagAfterOpen = false
+                    if let k = f.plan.scenes.indices.first(where: { !flags($0).isEmpty }) { goToScene(k) }
+                }
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
             } catch {
                 log.error("open failed: \(error.localizedDescription, privacy: .public)")
@@ -221,14 +228,25 @@ final class FilmModel {
         frame = plan.scenes[k].start
     }
 
+    /// The next scene to review: in this film, then in the next film of the library that has any.
     func nextFlagged() {
         guard let plan else { return }
-        let n = plan.scenes.count
-        for d in 1 ... n {
-            let k = (scene + d) % n
-            if !plan.scenes[k].flags.isEmpty { return goToScene(k) }
+        for k in scene + 1 ..< plan.scenes.count where !flags(k).isEmpty { return goToScene(k) }
+        let films = library.shown
+        let here = films.firstIndex { $0.files.scan == currentScan } ?? -1
+        for d in 1 ... max(films.count, 1) {
+            guard !films.isEmpty else { break }
+            let it = films[(here + d + films.count) % films.count]
+            guard it.flagged > 0 else { continue }
+            if it.files.scan == currentScan { break }
+            goToFlagAfterOpen = true
+            return open(it.files.scan)
         }
+        // nothing elsewhere: back to the first one in this film
+        if let k = plan.scenes.indices.first(where: { !flags($0).isEmpty }), k != scene { goToScene(k) }
     }
+
+    @ObservationIgnored private var goToFlagAfterOpen = false
 
     // MARK: playback
 
@@ -383,7 +401,96 @@ final class FilmModel {
         changed(scenes: [])
     }
 
+    // MARK: undo
+
+    /// Recipe states before earlier edits; edits less than a second apart (a slider drag) are one step.
+    private(set) var undoStack: [Recipe] = []
+    private(set) var redoStack: [Recipe] = []
+    @ObservationIgnored private var committed = Recipe()
+    @ObservationIgnored private var lastEdit = Date.distantPast
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    func undo() {
+        guard let r = undoStack.popLast() else { return }
+        redoStack.append(recipe)
+        restore(r)
+    }
+
+    func redo() {
+        guard let r = redoStack.popLast() else { return }
+        undoStack.append(recipe)
+        restore(r)
+    }
+
+    private func restore(_ r: Recipe) {
+        recipe = r
+        committed = r
+        lastEdit = .distantPast
+        apply(scenes: nil)
+    }
+
+    // MARK: copy and paste
+
+    private(set) var copiedSettings: Overrides?
+
+    func copySceneSettings() { copiedSettings = sceneOverrides() }
+
+    func pasteSceneSettings() {
+        guard let o = copiedSettings else { return }
+        setScene(o)
+    }
+
+    // MARK: flags
+
+    /// Flags of scene `k` that the user hasn't dismissed (dismissals show at once,
+    /// before the plan is rebuilt).
+    func flags(_ k: Int? = nil) -> [FilmPlan.Flag] {
+        guard let plan else { return [] }
+        let k = k ?? scene
+        let r = plan.range(ofScene: k)
+        let gone = (recipe.dismiss ?? [:]).filter { Int($0.key).map { r.contains($0) } ?? false }.flatMap(\.value)
+        return plan.scenes[k].flags.filter { !gone.contains($0.code) }
+    }
+
+    func dismissFlag(_ code: String, scene k: Int? = nil) {
+        guard let plan else { return }
+        let k = k ?? scene
+        let r = plan.range(ofScene: k)
+        var d = recipe.dismiss ?? [:]
+        let key = d.keys.first { Int($0).map { r.contains($0) } ?? false } ?? String((r.lowerBound + r.upperBound) / 2)
+        d[key] = Array(Set((d[key] ?? []) + [code])).sorted()
+        recipe.dismiss = d
+        changed(scenes: [])
+    }
+
+    func restoreFlags(scene k: Int? = nil) {
+        guard let plan else { return }
+        let r = plan.range(ofScene: k ?? scene)
+        recipe.dismiss = (recipe.dismiss ?? [:]).filter { !(Int($0.key).map { r.contains($0) } ?? false) }
+        if recipe.dismiss?.isEmpty == true { recipe.dismiss = nil }
+        changed(scenes: [])
+    }
+
+    func hasDismissed(scene k: Int? = nil) -> Bool {
+        guard let plan else { return false }
+        let r = plan.range(ofScene: k ?? scene)
+        return (recipe.dismiss ?? [:]).keys.contains { Int($0).map { r.contains($0) } ?? false }
+    }
+
     private func changed(scenes: [Int]?) {
+        let now = Date()
+        if recipe != committed {
+            if now.timeIntervalSince(lastEdit) > 1 { undoStack.append(committed) }
+            redoStack = []
+            committed = recipe
+        }
+        lastEdit = now
+        apply(scenes: scenes)
+    }
+
+    private func apply(scenes: [Int]?) {
         do {
             try film?.update(recipe, scenes: scenes)
         } catch {
@@ -430,7 +537,10 @@ final class FilmModel {
         guard let film else { return }
         defer { refreshLibrary() }
         do {
+            let before = (try? FileManager.default.attributesOfItem(atPath: film.files.recipe.path))?[.modificationDate] as? Date
             try recipe.save(film.files.recipe)
+            let after = (try? FileManager.default.attributesOfItem(atPath: film.files.recipe.path))?[.modificationDate] as? Date
+            if before != after, let scan = currentScan, let it = library.item(scan: scan) { library.invalidateThumbnail(it.files) }
         } catch {
             self.error = "can't save \(film.files.recipe.lastPathComponent): \(error.localizedDescription)"
         }

@@ -58,6 +58,17 @@ struct SuperetteApp: App {
                     .keyboardShortcut("e")
                     .disabled(model.film == nil || model.isExporting)
             }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { model.undo() }.keyboardShortcut("z").disabled(!model.canUndo)
+                Button("Redo") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Copy Scene Settings") { model.copySceneSettings() }.keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(model.film == nil)
+                Button("Paste Scene Settings") { model.pasteSceneSettings() }.keyboardShortcut("v", modifiers: [.command, .option])
+                    .disabled(model.film == nil || model.copiedSettings == nil)
+            }
             CommandMenu("Playback") {
                 Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }  // Space: see installKeyHandler
                 Toggle("Loop Scene", isOn: Bindable(model).loopScene).keyboardShortcut("l", modifiers: [])

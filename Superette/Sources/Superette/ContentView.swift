@@ -108,7 +108,7 @@ struct SceneList: View {
     var body: some View {
         let plan = model.plan!
         List(selection: Binding(get: { model.scene }, set: { if let k = $0 { model.goToScene(k) } })) {
-            Section("\(plan.scenes.count) scenes · \(plan.scenes.filter { !$0.flags.isEmpty }.count) to review") {
+            Section("\(plan.scenes.count) scenes · \(plan.scenes.indices.filter { !model.flags($0).isEmpty }.count) to review") {
                 ForEach(plan.scenes.indices, id: \.self) { k in
                     HStack(spacing: 8) {
                         Group {
@@ -133,9 +133,9 @@ struct SceneList: View {
                         if model.isAdjusted(k) {
                             Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted")
                         }
-                        if !plan.scenes[k].flags.isEmpty {
+                        if !model.flags(k).isEmpty {
                             Image(systemName: "flag.fill").foregroundStyle(.orange)
-                                .help(plan.scenes[k].flags.map(\.text).joined(separator: "\n"))
+                                .help(model.flags(k).map(\.text).joined(separator: "\n"))
                         }
                         Text(timecode(plan.scenes[k].start, fps: model.fps))
                             .monospacedDigit().foregroundStyle(.secondary)
@@ -199,8 +199,17 @@ struct Inspector: View {
                 LabeledContent("Scene \(k + 1) of \(plan.scenes.count)") {
                     Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit()
                 }
-                ForEach(plan.scenes[k].flags, id: \.code) { f in
-                    Label(f.text, systemImage: "flag.fill").foregroundStyle(.orange)
+                ForEach(model.flags(k), id: \.code) { f in
+                    HStack {
+                        Label(f.text, systemImage: "flag.fill").foregroundStyle(.orange)
+                        Spacer()
+                        Button("Dismiss", systemImage: "xmark.circle") { model.dismissFlag(f.code) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                            .help("Looked at it: don't flag this scene for this again")
+                    }
+                }
+                if model.hasDismissed() {
+                    Button("Show dismissed flags again") { model.restoreFlags() }.buttonStyle(.link)
                 }
                 if model.isBlank(k) {
                     Toggle(isOn: Binding(get: { model.isRemoved(k) }, set: { model.setLeftOut($0, scene: k) })) {

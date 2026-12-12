@@ -32,7 +32,7 @@ struct FilmsList: View {
                     if let id, let it = library.items.first(where: { $0.id == id }), it.files.scan != model.currentScan { model.open(it.files.scan) }
                 })) {
                     ForEach(library.shown) { it in
-                        FilmRow(item: it, paused: library.paused).tag(it.id)
+                        FilmRow(item: it, paused: library.paused, picture: library.thumbnails[it.name]).tag(it.id)
                             .contextMenu {
                                 Button("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }
                                 if it.status == .exported || it.status == .changed {
@@ -54,8 +54,24 @@ struct FilmsList: View {
 struct FilmRow: View {
     let item: Library.Item
     let paused: Bool
+    let picture: NSImage?
 
     var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let picture {
+                    Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle().fill(.quaternary)
+                }
+            }
+            .frame(width: 56, height: 42)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            details
+        }
+    }
+
+    var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(item.name).lineLimit(2)

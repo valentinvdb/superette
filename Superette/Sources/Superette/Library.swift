@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import Observation
 import SuperetteEngine
+import UniformTypeIdentifiers
 
 /// The archive: every scan in a folder (and its subfolders). Each film's files
 /// (analysis, plan, recipe, export) live in the `processed` folder the Python
@@ -105,6 +107,7 @@ final class Library {
         }
         items = new.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         startQueue()
+        startThumbnails()
     }
 
     nonisolated static func state(of files: ScanFiles) -> Item {
@@ -127,6 +130,63 @@ final class Library {
         guard let i = items.firstIndex(where: { $0.id == files.scan.path }) else { return }
         if case .analysing = items[i].status, inFlight[files.name] != nil { return }
         items[i] = Self.state(of: files)
+        startThumbnails()
+    }
+
+    // MARK: thumbnails
+
+    /// One picture per film (the middle of its longest scene, with its colour), cached on disk.
+    private(set) var thumbnails: [String: NSImage] = [:]
+    @ObservationIgnored private var thumbTask: Task<Void, Never>?
+    @ObservationIgnored private var thumbsDone = Set<String>()
+
+    static let thumbFolder: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("io.github.valentinvdb.superette/films", isDirectory: true)
+    }()
+
+    private func startThumbnails() {
+        guard thumbTask == nil else { return }
+        thumbTask = Task {
+            while let it = items.first(where: { $0.scenes > 0 && !thumbsDone.contains($0.name) }) {
+                thumbsDone.insert(it.name)
+                let files = it.files
+                if let img = await Task.detached(priority: .utility, operation: { await Self.thumbnail(files) }).value {
+                    thumbnails[it.name] = img
+                }
+            }
+            thumbTask = nil
+        }
+    }
+
+    /// The film changed (colour or plan): its picture is made again.
+    func invalidateThumbnail(_ files: ScanFiles) {
+        try? FileManager.default.removeItem(at: Self.thumbFolder.appendingPathComponent("\(files.name).jpg"))
+        thumbsDone.remove(files.name)
+        startThumbnails()
+    }
+
+    nonisolated static func thumbnail(_ files: ScanFiles) async -> NSImage? {
+        let url = thumbFolder.appendingPathComponent("\(files.name).jpg")
+        let fm = FileManager.default
+        func date(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
+        if let t = date(url), let p = date(files.plan), t > p, date(files.recipe).map({ t > $0 }) ?? true, let img = NSImage(contentsOf: url) {
+            return img
+        }
+        guard let plan = try? FilmPlan.load(files.plan), let recipe = try? Recipe.load(files.recipe),
+              let source = try? await FrameSource(url: plan.sourceURL), let renderer = try? Renderer(plan: plan) else { return nil }
+        let kept = recipe.keptFrames(of: plan)
+        let k = plan.scenes.indices.filter { kept[plan.range(ofScene: $0).lowerBound] }
+            .max { plan.range(ofScene: $0).count < plan.range(ofScene: $1).count } ?? 0
+        let r = plan.range(ofScene: k), i = (r.lowerBound + r.upperBound) / 2
+        guard (try? renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan))) != nil,
+              let pb = try? source.frame(i), let cg = try? renderer.thumbnail(source: pb, frame: i, width: 160) else { return nil }
+        try? fm.createDirectory(at: thumbFolder, withIntermediateDirectories: true)
+        if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+            CGImageDestinationFinalize(dest)
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 
     // MARK: analysis
