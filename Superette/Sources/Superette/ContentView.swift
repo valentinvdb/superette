@@ -284,8 +284,44 @@ struct Inspector: View {
             ColorSection(title: "Film look (all scenes)", overrides: model.look, reset: "Reset look") {
                 model.setLook($0)
             }
+            FilmInfoSection(model: model)
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Title, year, place and description: kept in the recipe, written into exported files.
+struct FilmInfoSection: View {
+    let model: FilmModel
+    @State private var title = ""
+    @State private var year = ""
+    @State private var place = ""
+    @State private var description = ""
+
+    var body: some View {
+        Section("Film") {
+            TextField("Title", text: $title, prompt: Text(model.title)).onSubmit(save)
+            TextField("Year", text: $year).onSubmit(save)
+            TextField("Place", text: $place).onSubmit(save)
+            TextField("Description", text: $description, axis: .vertical).lineLimit(2 ... 5).onSubmit(save)
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.title) { load() }
+        .onChange(of: [title, year, place, description]) { save() }
+    }
+
+    func load() {
+        title = model.info("title")
+        year = model.info("year")
+        place = model.info("place")
+        description = model.info("description")
+    }
+
+    func save() {
+        model.setInfo("title", title)
+        model.setInfo("year", year)
+        model.setInfo("place", place)
+        model.setInfo("description", description)
     }
 }
 

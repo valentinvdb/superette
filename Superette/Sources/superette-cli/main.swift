@@ -78,7 +78,8 @@ func export(_ film: Film, out: URL, range: Range<Int>?, preset: ExportPreset, ra
     print("\(film.files.name): \(film.plan.frames) frames, \(film.plan.outputWidth)x\(film.plan.outputHeight) at \(film.fps) fps")
     let last = LockedInt()
     let r = try await Exporter.export(renderer: film.renderer, source: film.source, to: out, preset: preset, fps: film.fps,
-                                      outputFPS: rate, frames: range, kept: film.recipe.keptFrames(of: film.plan)) { done, total in
+                                      outputFPS: rate, frames: range, kept: film.recipe.keptFrames(of: film.plan),
+                                      info: FilmInfo(recipe: film.recipe, name: film.files.name)) { done, total in
         if done == total || done - last.value >= 100 {
             last.value = done
             print("  \(done)/\(total)", terminator: done == total ? "\n" : "\r")

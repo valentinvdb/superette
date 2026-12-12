@@ -107,6 +107,24 @@ public struct Recipe: Codable, Sendable, Equatable {
 
     public init() {}
 
+    /// Film info kept in `info` (shared with the Python tool, which copies it into its report).
+    public func infoText(_ key: String) -> String {
+        switch info?[key] {
+        case .string(let s): s
+        case .number(let n): n == n.rounded() ? String(Int(n)) : String(n)
+        default: ""
+        }
+    }
+
+    public mutating func setInfo(_ key: String, _ value: String) {
+        var i = info ?? [:]
+        let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if v.isEmpty { i[key] = nil }
+        else if key == "year", let y = Int(v) { i[key] = .number(Double(y)) }
+        else { i[key] = .string(v) }
+        info = i.isEmpty ? nil : i
+    }
+
     public static func load(_ url: URL) throws -> Recipe {
         guard FileManager.default.fileExists(atPath: url.path) else { return Recipe() }
         do {

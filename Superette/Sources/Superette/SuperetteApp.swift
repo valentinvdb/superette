@@ -104,6 +104,12 @@ struct SuperetteApp: App {
         let model = self.model
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            // typing in a text field: plain keys (with Shift or Option for capitals and accents) go to
+            // the field, not to the single-key menu shortcuts (L, B, N, K, Z, arrows)
+            if let text = event.window?.firstResponder as? NSText, mods.isDisjoint(with: [.command, .control]) {
+                text.keyDown(with: event)
+                return nil
+            }
             guard event.keyCode == 49, mods.isEmpty, model.film != nil,
                   !(event.window?.firstResponder is NSText) else { return event }  // typing text: leave it
             model.togglePlay()

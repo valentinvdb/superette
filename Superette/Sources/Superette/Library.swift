@@ -269,7 +269,8 @@ final class Library {
                     let fps = recipe.fps ?? plan.fps
                     let out = files.output(fps: rate ?? fps, ext: preset.fileExtension)
                     _ = try await Exporter.export(renderer: renderer, source: source, to: out, preset: preset,
-                                                  fps: fps, outputFPS: rate, kept: recipe.keptFrames(of: plan)) { d, total in
+                                                  fps: fps, outputFPS: rate, kept: recipe.keptFrames(of: plan),
+                                                  info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }
                     }
                 }

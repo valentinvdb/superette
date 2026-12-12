@@ -55,6 +55,40 @@ public enum ExportPreset: String, CaseIterable, Sendable {
     }
 }
 
+/// What is written into the exported file: title, year and description (with the place).
+public struct FilmInfo: Sendable {
+    public var title: String
+    public var year: String
+    public var place: String
+    public var description: String
+
+    public init(recipe r: Recipe, name: String) {
+        title = r.infoText("title").isEmpty ? name : r.infoText("title")
+        year = r.infoText("year")
+        place = r.infoText("place")
+        description = r.infoText("description")
+    }
+
+    /// MP4 takes iTunes-style tags (what players and Photos read there), MOV QuickTime ones.
+    func metadataItems(mp4: Bool) -> [AVMetadataItem] {
+        func item(_ id: AVMetadataIdentifier, _ v: String) -> AVMetadataItem? {
+            guard !v.isEmpty else { return nil }
+            let m = AVMutableMetadataItem()
+            m.identifier = id
+            m.value = v as NSString
+            m.extendedLanguageTag = "und"
+            return m
+        }
+        let desc = [place, description].filter { !$0.isEmpty }.joined(separator: " — ")
+        if mp4 {
+            return [item(.iTunesMetadataSongName, title), item(.iTunesMetadataReleaseDate, year),
+                    item(.iTunesMetadataDescription, desc), item(.iTunesMetadataUserComment, desc)].compactMap { $0 }
+        }
+        return [item(.commonIdentifierTitle, title), item(.commonIdentifierCreationDate, year),
+                item(.commonIdentifierDescription, desc)].compactMap { $0 }
+    }
+}
+
 public struct ExportResult: Sendable {
     public var url: URL
     public var frames: Int
@@ -72,6 +106,7 @@ public enum Exporter {
     public static func export(
         renderer: Renderer, source: FrameSource, to url: URL, preset: ExportPreset = .highQuality,
         fps: Double? = nil, outputFPS: Double? = nil, frames range: Range<Int>? = nil, kept: [Bool]? = nil,
+        info: FilmInfo? = nil,
         progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> ExportResult {
         let plan = renderer.plan
@@ -116,6 +151,7 @@ public enum Exporter {
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])
         writer.add(input)
+        if let info { writer.metadata = info.metadataItems(mp4: preset.fileType == .mp4) }
         guard writer.startWriting() else { throw EngineError("can't write \(tmp.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
         writer.startSession(atSourceTime: .zero)
 

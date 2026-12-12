@@ -431,6 +431,16 @@ final class FilmModel {
         apply(scenes: nil)
     }
 
+    // MARK: film info
+
+    func info(_ key: String) -> String { recipe.infoText(key) }
+
+    func setInfo(_ key: String, _ value: String) {
+        guard value != recipe.infoText(key) else { return }
+        recipe.setInfo(key, value)
+        changed(scenes: [])
+    }
+
     // MARK: copy and paste
 
     private(set) var copiedSettings: Overrides?
@@ -562,7 +572,8 @@ final class FilmModel {
                 let renderer = try Renderer(plan: film.plan)
                 for k in film.plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: film.plan)) }
                 let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, preset: preset, fps: fps,
-                                                  outputFPS: rate, kept: recipe.keptFrames(of: film.plan)) { done, total in
+                                                  outputFPS: rate, kept: recipe.keptFrames(of: film.plan),
+                                                  info: FilmInfo(recipe: recipe, name: film.files.name)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
                 await MainActor.run {
