@@ -182,3 +182,38 @@ public final class Renderer: @unchecked Sendable {
         return p
     }
 }
+
+import CoreGraphics
+
+extension Renderer {
+    /// Small picture of frame `i` with all corrections (scene strip, contact sheet).
+    public func thumbnail(source pb: CVPixelBuffer, frame i: Int, width: Int = 240) throws -> CGImage {
+        let (w, h) = outputSize(.restored, scan: (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: true)
+        d.usage = [.shaderWrite, .shaderRead]
+        d.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: d), let cmd = queue.makeCommandBuffer() else {
+            throw EngineError("can't render thumbnail")
+        }
+        try encodeRGB(cmd, source: pb, frame: i, mode: .restored, into: tex)
+        if let blit = cmd.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: tex)
+            blit.endEncoding()
+        }
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        // the largest mip level no wider than ~1.5x the wanted width (box-filtered, so no aliasing)
+        var level = 0
+        while level + 1 < tex.mipmapLevelCount, max(w >> (level + 1), 1) >= width { level += 1 }
+        let lw = max(w >> level, 1), lh = max(h >> level, 1)
+        var bytes = [UInt8](repeating: 0, count: lw * lh * 4)
+        tex.getBytes(&bytes, bytesPerRow: lw * 4, from: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let img = CGImage(width: lw, height: lh, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: lw * 4,
+                                space: CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { throw EngineError("can't make thumbnail image") }
+        return img
+    }
+}

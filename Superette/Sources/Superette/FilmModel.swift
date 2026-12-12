@@ -23,6 +23,11 @@ final class FilmModel {
     private(set) var isPlaying = false
     var loopScene = false
 
+    /// One picture per scene (middle frame, current colour), for the scene list.
+    private(set) var thumbnails: [Int: NSImage] = [:]
+    @ObservationIgnored private var thumbTask: Task<Void, Never>?
+    @ObservationIgnored private var staleThumbs = Set<Int>()
+
     private(set) var exportProgress: Double?
     private(set) var exportMessage: String?
 
@@ -52,8 +57,10 @@ final class FilmModel {
                 film = f
                 recipe = f.recipe
                 shown = nil
+                thumbnails = [:]
                 frame = min(frame, f.plan.frames - 1)
                 requestFrame()
+                refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
             } catch {
                 self.error = error.localizedDescription
@@ -209,6 +216,28 @@ final class FilmModel {
         }
         redraw()
         scheduleSave()
+        if let plan { refreshThumbnails(scenes ?? Array(plan.scenes.indices)) }
+    }
+
+    /// Renders scene thumbnails in the background, a little after the last
+    /// change so dragging a slider doesn't queue a render per step.
+    func refreshThumbnails(_ scenes: [Int], delay: Duration = .milliseconds(300)) {
+        guard let film, !scenes.isEmpty else { return }
+        staleThumbs.formUnion(scenes)
+        thumbTask?.cancel()
+        thumbTask = Task {
+            try? await Task.sleep(for: delay)
+            while !Task.isCancelled, let k = staleThumbs.min() {
+                staleThumbs.remove(k)
+                let r = film.plan.range(ofScene: k)
+                let i = (r.lowerBound + r.upperBound - 1) / 2
+                let img = await Task.detached(priority: .utility) { () -> CGImage? in
+                    guard let pb = try? film.source.frame(i) else { return nil }
+                    return try? film.renderer.thumbnail(source: pb, frame: i)
+                }.value
+                if let img { thumbnails[k] = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height)) }
+            }
+        }
     }
 
     /// Autosave shortly after the last change; no save dialogs.

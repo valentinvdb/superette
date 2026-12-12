@@ -116,7 +116,7 @@ Superette/scripts/make-app.sh              # builds Superette/build/Superette.ap
 open Superette/build/Superette.app         # then open a processed/<name>.plan.json
 ```
 
-In the app: blank film is left out of playback and export (its scenes are struck through; the inspector can keep them), play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
+In the app: the scene list has a thumbnail per scene (updated as you adjust colour); blank film is left out of playback and export (its scenes are struck through; the inspector can keep them), play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
 
 ```bash
 cd Superette

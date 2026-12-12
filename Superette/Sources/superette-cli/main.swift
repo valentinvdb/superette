@@ -14,6 +14,8 @@ superette-cli: the Superette engine without the app
   superette-cli export PLAN [-o FILE] [--frames A-B] [--preset highQuality|compatible]
       render the film (or a frame range) to a verified MP4
 
+  superette-cli thumbs PLAN [-o DIR]
+      one thumbnail per scene (middle frame), as in the app's scene list
   superette-cli analyse SCAN [-o FILE.json]
       native analysis (so far: sprocket tracking and crop), written as JSON
 
@@ -139,6 +141,20 @@ do {
         guard let preset = ExportPreset(rawValue: presetArg ?? "highQuality") else { fail("unknown preset \(presetArg!)") }
         let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: film.fps)
         try await export(film, out: out, range: range, preset: preset)
+    case "thumbs":
+        let dir = URL(fileURLWithPath: outArg ?? "thumbs")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let t0 = Date()
+        for k in film.plan.scenes.indices {
+            let r = film.plan.range(ofScene: k), i = (r.lowerBound + r.upperBound - 1) / 2
+            guard let pb = try film.source.frame(i) else { continue }
+            let img = try film.renderer.thumbnail(source: pb, frame: i)
+            let url = dir.appendingPathComponent(String(format: "scene_%03d.png", k + 1))
+            guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(dest, img, nil)
+            CGImageDestinationFinalize(dest)
+        }
+        print(String(format: "%d thumbnails in %.1f s -> %@", film.plan.scenes.count, Date().timeIntervalSince(t0), dir.path))
     default:
         print(usage)
         exit(1)

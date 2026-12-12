@@ -12,7 +12,7 @@ struct ContentView: View {
             if model.film != nil {
                 NavigationSplitView {
                     SceneList(model: model)
-                        .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 270)
                 } detail: {
                     VStack(spacing: 0) {
                         ViewerView(model: model)
@@ -97,12 +97,24 @@ struct SceneList: View {
         List(selection: Binding(get: { model.scene }, set: { if let k = $0 { model.goToScene(k) } })) {
             Section("\(plan.scenes.count) scenes · \(plan.scenes.filter { !$0.flags.isEmpty }.count) to review") {
                 ForEach(plan.scenes.indices, id: \.self) { k in
-                    HStack {
-                        Text("Scene \(k + 1)")
-                            .strikethrough(model.isRemoved(k))
-                            .foregroundStyle(model.isRemoved(k) ? .secondary : .primary)
-                        if model.isRemoved(k) {
-                            Text("blank").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Group {
+                            if let img = model.thumbnails[k] {
+                                Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                            } else {
+                                Rectangle().fill(.quaternary).aspectRatio(4 / 3, contentMode: .fit)
+                            }
+                        }
+                        .frame(width: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .opacity(model.isRemoved(k) ? 0.35 : 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Scene \(k + 1)")
+                                .strikethrough(model.isRemoved(k))
+                                .foregroundStyle(model.isRemoved(k) ? .secondary : .primary)
+                            if model.isRemoved(k) {
+                                Text("blank film, left out").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         if model.isAdjusted(k) {
