@@ -99,6 +99,11 @@ struct SceneList: View {
                 ForEach(plan.scenes.indices, id: \.self) { k in
                     HStack {
                         Text("Scene \(k + 1)")
+                            .strikethrough(model.isRemoved(k))
+                            .foregroundStyle(model.isRemoved(k) ? .secondary : .primary)
+                        if model.isRemoved(k) {
+                            Text("blank").font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         if model.isAdjusted(k) {
                             Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted")
@@ -171,6 +176,12 @@ struct Inspector: View {
                 }
                 ForEach(plan.scenes[k].flags, id: \.code) { f in
                     Label(f.text, systemImage: "flag.fill").foregroundStyle(.orange)
+                }
+                if model.isBlank(k) {
+                    Toggle(isOn: Binding(get: { model.isRemoved(k) }, set: { model.setLeftOut($0, scene: k) })) {
+                        Text("Leave out (blank film)")
+                        Text("Detected as blank film, e.g. where two reels were taped together.")
+                    }
                 }
             }
             ColorSection(title: "Colour and light", overrides: model.sceneOverrides(), reset: "Reset scene") {

@@ -14,6 +14,8 @@ when a cut is moved a little or the speed changes. Example:
     "2210": {"strength": 0.6}
   },
   "dismiss": {"1234": ["strong_correction"]},
+  "keep": [2210],
+  "remove": [[4000, 4012]],
   "info": {"year": 1987, "place": "the seaside", "description": "..."}
 }
 """
@@ -35,7 +37,7 @@ COLOR_KEYS = {
     "saturation": ((-1.0, 1.0), "+ more / - less; 0.2 = 20% more"),
 }
 STABILITY = ("off", "light", "normal", "strong")
-FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability"}
+FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability", "keep", "remove"}
 
 
 class RecipeError(ValueError):
@@ -52,6 +54,8 @@ class Recipe:
     remove_cuts: list[int] = field(default_factory=list)
     scenes: dict[int, dict] = field(default_factory=dict)
     dismiss: dict[int, list[str]] = field(default_factory=dict)
+    keep: list[int] = field(default_factory=list)  # keep the automatically removed run containing this frame
+    remove: list[tuple[int, int]] = field(default_factory=list)  # also remove these frames (inclusive)
     info: dict = field(default_factory=dict)
 
     @property
@@ -119,6 +123,11 @@ def load(path: Path) -> Recipe:
         r.scenes[f] = s
     for k, v in d.get("dismiss", {}).items():
         r.dismiss[_frame(k, f"{path.name} dismiss")] = list(v)
+    r.keep = [_frame(f, f"{path.name} keep") for f in d.get("keep", [])]
+    for v in d.get("remove", []):
+        if not (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) for x in v) and v[0] <= v[1]):
+            raise RecipeError(f"{path.name}: remove entries must be [first, last] frame pairs, got {v!r}")
+        r.remove.append((v[0], v[1]))
     return r
 
 
@@ -161,3 +170,25 @@ def scene_settings(starts: list[int], n: int, r: Recipe) -> tuple[list[dict], li
         if 0 <= f < n:
             dismissed[idx(f)].update(codes)
     return settings, dismissed, notes
+
+
+def removed_runs(auto: list[tuple[int, int]], n: int, r: Recipe) -> tuple[list[tuple[int, int]], list[str]]:
+    """Frames left out of the film: the automatic blank runs, minus those the
+    recipe keeps, plus the recipe's own removals. Inclusive, merged, sorted."""
+    notes = []
+    runs = [(a, b) for a, b in auto if not any(a <= f <= b for f in r.keep)]
+    for f in r.keep:
+        if not any(a <= f <= b for a, b in auto):
+            notes.append(f"keep {f}: not in an automatically removed run, ignored")
+    for a, b in r.remove:
+        if b < 0 or a >= n:
+            notes.append(f"remove [{a}, {b}]: outside the film (0-{n - 1}), ignored")
+            continue
+        runs.append((max(a, 0), min(b, n - 1)))
+    out: list[tuple[int, int]] = []
+    for a, b in sorted(runs):
+        if out and a <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out, notes

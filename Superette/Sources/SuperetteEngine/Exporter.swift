@@ -33,7 +33,7 @@ public enum Exporter {
 
     public static func export(
         renderer: Renderer, source: FrameSource, to url: URL, preset: ExportPreset = .highQuality,
-        fps: Double? = nil, frames range: Range<Int>? = nil, progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
+        fps: Double? = nil, frames range: Range<Int>? = nil, kept: [Bool]? = nil, progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> ExportResult {
         let plan = renderer.plan
         let fps = fps ?? plan.fps
@@ -74,7 +74,9 @@ public enum Exporter {
         guard writer.startWriting() else { throw EngineError("can't write \(tmp.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
         writer.startSession(atSourceTime: .zero)
 
-        var written = 0
+        let keep = kept ?? [Bool](repeating: true, count: plan.frames)
+        let expected = range.filter { keep[$0] }.count
+        var written = 0, seen = 0
         do {
             let reader = try source.reader(from: range.lowerBound, to: range.upperBound - 1)
             var inFlight: [MTLCommandBuffer] = []
@@ -90,18 +92,24 @@ public enum Exporter {
                         if writer.status == .failed { throw writer.error ?? EngineError("encoder failed") }
                         try await_(0.002)
                     }
-                    let t = CMTime(value: CMTimeValue(i - range.lowerBound) * 1000, timescale: timescale)
+                    _ = i
+                    let t = CMTime(value: CMTimeValue(written) * 1000, timescale: timescale)
                     guard adaptor.append(pb, withPresentationTime: t) else {
                         throw EngineError("encoder refused frame \(i): \(writer.error?.localizedDescription ?? "")")
                     }
                     written += 1
-                    progress(written, range.count)
+                    progress(written, expected)
                 }
             }
             while let (i, pb) = reader.next() {
                 try Task.checkCancellation()
-                guard i == range.lowerBound + written + pending.count else {
-                    throw EngineError("frame \(range.lowerBound + written + pending.count) missing in the scan (got \(i))")
+                guard i == range.lowerBound + seen else {
+                    throw EngineError("frame \(range.lowerBound + seen) missing in the scan (got \(i))")
+                }
+                seen += 1
+                if !keep[i] {  // left out (blank film)
+                    if i == range.upperBound - 1 { break }
+                    continue
                 }
                 guard let pool = adaptor.pixelBufferPool else { throw EngineError("encoder has no buffer pool") }
                 var out: CVPixelBuffer?
@@ -119,8 +127,8 @@ public enum Exporter {
                 await last.completed()
                 try appendDone()
             }
-            guard written == range.count else {
-                throw EngineError("only \(written) of \(range.count) frames could be read from the scan")
+            guard seen == range.count, written == expected else {
+                throw EngineError("only \(seen) of \(range.count) frames could be read from the scan")
             }
             input.markAsFinished()
             await writer.finishWriting()

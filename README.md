@@ -38,6 +38,10 @@ Folders are searched recursively, and scans already retimed to `<name>_18fps.mp4
 
 **Batches are safe to stop and resume.** Films that already have an output file are skipped, so running the same command again continues where it stopped (`--force` renders them again, e.g. after changing settings). Each film is rendered to `<name>_18fps.partial.mp4` and only renamed once its frame count and duration check out, so a file with the final name is always complete. Ctrl-C, closing the terminal or `kill` remove the unfinished file; after a crash or power cut, a leftover `.partial.mp4` is simply overwritten by the next run. A film that fails (e.g. a damaged scan) is reported and the batch moves on; a summary at the end lists the failures.
 
+## Blank film left out
+
+Where reels were taped together the scan has a few frames of blank film (white or flat grey after colour correction, sometimes with the tape visible), and films often end in leader. These frames are found automatically and left out of the output: nearly uniform, bright frames without the colour grain that even very flat real footage (night, haze, sky) has, plus washed-out or fogged frames right next to them. Each run lists them (`left out: N frames of blank film in K places: ...`); the report has them under `removed`, and the preview sheet marks their scenes `REMOVED`. On the 14 films analysed so far this leaves out 368 frames in 22 places, 140 of them in one film made of several taped reels. Use `keep` and `remove` in the recipe to change it.
+
 ## Review flags and manual fixes
 
 Each run lists the scenes worth a look ("review suggested"), marks them in red on the preview sheet and stores them in the report (`flags`). They point at uncertain white balance, strong colour corrections, brightness changing within a scene, hard-to-measure or very strong camera shake, edges that often need filling, a hard-to-track sprocket hole, possible damaged or flash frames, burnt-out highlights and very dark scenes. Thresholds are set so that roughly one scene in six gets a flag. `--preview-only` refreshes flags and preview sheets for all films in about a minute and a half, without rendering.
@@ -55,6 +59,8 @@ To fix a film, put a recipe next to its outputs, `processed/<name>.recipe.json` 
     "1336": {"strength": 0.6, "exposure": 0.3, "stability": "light"}
   },
   "dismiss": {"406": ["damaged_frames"]},
+  "keep": [3627],
+  "remove": [[4000, 4012]],
   "info": {"year": 1987, "place": "the seaside", "description": "summer holidays"}
 }
 ```
@@ -67,6 +73,8 @@ To fix a film, put a recipe next to its outputs, `processed/<name>.recipe.json` 
 | `cuts` | `add`: first frame of a new scene; `remove`: a frame within 5 frames of a cut to drop |
 | `scenes` | per scene: `warmth` (+ warmer), `tint` (+ magenta, - green), `exposure` (1 is about one stop), `contrast`, `saturation` (0.2 = 20% more), `strength` (0-1: how much of the automatic correction to keep), `stability` |
 | `dismiss` | flag codes to hide for a scene, after checking it |
+| `keep` | a frame inside an automatically left-out run: keep that run |
+| `remove` | `[first, last]` frame ranges to leave out as well |
 | `info` | year, place, description: copied to the report |
 
 A film whose recipe is newer than its output is rendered again on the next run; mistakes in the recipe (unknown keys, values out of range) are reported and that film is skipped.
@@ -108,7 +116,7 @@ Superette/scripts/make-app.sh              # builds Superette/build/Superette.ap
 open Superette/build/Superette.app         # then open a processed/<name>.plan.json
 ```
 
-In the app: play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
+In the app: blank film is left out of playback and export (its scenes are struck through; the inspector can keep them), play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
 
 ```bash
 cd Superette

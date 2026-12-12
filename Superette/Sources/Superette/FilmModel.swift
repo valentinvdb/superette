@@ -113,15 +113,18 @@ final class FilmModel {
         var first = frame
         if !range.contains(first) || first == range.upperBound - 1 { first = range.lowerBound }
         isPlaying = true
-        let fps = self.fps, loop = loopScene
+        let fps = self.fps, loop = loopScene, kept = recipe.keptFrames(of: plan)
         playTask = Task.detached(priority: .userInitiated) {
             var from = first
             repeat {
                 guard let reader = try? film.source.reader(from: from, to: range.upperBound - 1) else { break }
                 let clock = ContinuousClock(), t0 = clock.now
+                var shownCount = 0
                 while let (i, pb) = reader.next() {
                     if Task.isCancelled { return }
-                    try? await Task.sleep(until: t0 + .seconds(Double(i - from) / fps), clock: clock)
+                    if !kept[i], !(range.count < plan.frames && !kept[range.lowerBound]) { continue }  // left out
+                    try? await Task.sleep(until: t0 + .seconds(Double(shownCount) / fps), clock: clock)
+                    shownCount += 1
                     if Task.isCancelled { return }
                     await MainActor.run {
                         self.shown = (i, pb)
@@ -152,6 +155,26 @@ final class FilmModel {
     }
 
     var look: Overrides { recipe.look ?? Overrides() }
+
+    /// Scene `k` is left out of the film entirely (blank film).
+    func isRemoved(_ k: Int) -> Bool {
+        guard let plan else { return false }
+        let r = plan.range(ofScene: k)
+        return recipe.removedRuns(of: plan).contains { $0.lowerBound <= r.lowerBound && $0.upperBound >= r.upperBound - 1 }
+    }
+
+    /// Scene `k` is blank film that was detected automatically (it can be kept).
+    func isBlank(_ k: Int) -> Bool {
+        guard let plan else { return false }
+        let r = plan.range(ofScene: k)
+        return (plan.blankRuns ?? []).contains { $0.count == 2 && $0[0] <= r.lowerBound && $0[1] >= r.upperBound - 1 }
+    }
+
+    func setLeftOut(_ out: Bool, scene k: Int) {
+        guard let plan else { return }
+        recipe.setKeepBlank(!out, containing: plan.scenes[k].start, of: plan)
+        changed(scenes: [])
+    }
 
     func isAdjusted(_ k: Int) -> Bool {
         guard let plan else { return false }
@@ -222,7 +245,8 @@ final class FilmModel {
                 // own renderer with the settings as they are now: edits during export don't leak into it
                 let renderer = try Renderer(plan: film.plan)
                 for k in film.plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: film.plan)) }
-                let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, fps: fps) { done, total in
+                let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, fps: fps,
+                                                  kept: recipe.keptFrames(of: film.plan)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
                 await MainActor.run {

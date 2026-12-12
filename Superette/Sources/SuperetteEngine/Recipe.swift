@@ -96,6 +96,10 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var scenes: [String: Overrides]?
     public var dismiss: [String: [String]]?
     public var info: [String: JSONValue]?
+    /// Keep the automatically removed run containing each of these frames.
+    public var keep: [Int]?
+    /// Also leave out these frames: inclusive [first, last] pairs.
+    public var remove: [[Int]]?
 
     public init() {}
 
@@ -115,6 +119,8 @@ public struct Recipe: Codable, Sendable, Equatable {
         r.scenes = r.scenes?.compactMapValues { let o = $0.normalized(); return o.isEmpty ? nil : o }
         if r.scenes?.isEmpty == true { r.scenes = nil }
         if r.dismiss?.isEmpty == true { r.dismiss = nil }
+        if r.keep?.isEmpty == true { r.keep = nil }
+        if r.remove?.isEmpty == true { r.remove = nil }
         if r == Recipe() {
             try? FileManager.default.removeItem(at: url)
             return
@@ -152,6 +158,43 @@ public struct Recipe: Codable, Sendable, Equatable {
         var base = look ?? Overrides()
         if let s = stability { base.stability = s }
         return base.merged(with: sceneOverrides(k, of: plan))
+    }
+
+    /// Frames left out of the film (as Python's `recipe.removed_runs`): the
+    /// automatic blank runs the recipe doesn't keep, plus its own removals.
+    public func removedRuns(of plan: FilmPlan) -> [ClosedRange<Int>] {
+        let keep = keep ?? []
+        var runs = (plan.blankRuns ?? []).compactMap { r -> ClosedRange<Int>? in
+            guard r.count == 2, r[0] <= r[1] else { return nil }
+            return keep.contains(where: { r[0] ... r[1] ~= $0 }) ? nil : r[0] ... r[1]
+        }
+        for r in remove ?? [] where r.count == 2 && r[0] <= r[1] && r[1] >= 0 && r[0] < plan.frames {
+            runs.append(max(r[0], 0) ... min(r[1], plan.frames - 1))
+        }
+        var out: [ClosedRange<Int>] = []
+        for r in runs.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = out.last, r.lowerBound <= last.upperBound + 1 {
+                out[out.count - 1] = last.lowerBound ... max(last.upperBound, r.upperBound)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
+    /// Per frame: false where the frame is left out.
+    public func keptFrames(of plan: FilmPlan) -> [Bool] {
+        var k = [Bool](repeating: true, count: plan.frames)
+        for r in removedRuns(of: plan) { for i in r where i < k.count { k[i] = false } }
+        return k
+    }
+
+    /// Toggles keeping the automatic blank run that contains frame `f`.
+    public mutating func setKeepBlank(_ on: Bool, containing f: Int, of plan: FilmPlan) {
+        guard let run = (plan.blankRuns ?? []).first(where: { $0.count == 2 && $0[0] ... $0[1] ~= f }) else { return }
+        var k = (keep ?? []).filter { !(run[0] ... run[1] ~= $0) }
+        if on { k.append(f) }
+        keep = k.sorted()
     }
 
     public func dismissed(inScene k: Int, of plan: FilmPlan) -> Set<String> {

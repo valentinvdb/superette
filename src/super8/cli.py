@@ -134,6 +134,14 @@ class Plan:
     flags: list[list[dict]] | None = None  # review flags per scene
     notes: list[str] | None = None  # recipe entries that couldn't be applied
     auto_luts: list[np.ndarray] | None = None  # automatic colour per scene, before recipe overrides
+    removed: list[tuple[int, int]] | None = None  # frames left out (inclusive runs): blank film at taped joins etc.
+    blank: list[tuple[int, int]] | None = None  # automatically detected blank runs, before the recipe
+
+    def kept(self, n: int) -> np.ndarray:
+        keep = np.ones(n, bool)
+        for a, b in self.removed or []:
+            keep[a : b + 1] = False
+        return keep
 
     def out_size(self, crop) -> tuple[int, int]:
         t = self.trim
@@ -171,6 +179,14 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
     crop = an["crop"]
     starts = scenes.detect_cuts(an["diff"], min_len=args.min_scene, ratio=args.cut_ratio, min_diff=args.cut_min)
     starts, notes = recipe.apply_cuts(starts, n, rec)
+    # blank film (taped joins, leader): left out, and its own scene so it doesn't affect the colour of the shots around it
+    blank = scenes.blank_runs(an["thumbs"])
+    removed, more = recipe.removed_runs(blank, n, rec)
+    notes += more
+    cuts = set(starts)
+    for a, b in removed:
+        cuts = {c for c in cuts if not a < c <= b} | {a} | ({b + 1} if b + 1 < n else set())
+    starts = sorted(cuts | {0})
     settings, dismissed, more = recipe.scene_settings(starts, n, rec)
     notes += more
     ends = starts[1:] + [n]
@@ -216,8 +232,12 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
         trim["right"] += 1
     if (crop.h - trim["top"] - trim["bottom"]) % 2:
         trim["bottom"] += 1
-    plan = Plan(starts, luts, infos, gains, corr, zoom, trim, sats, settings, None, notes, auto_luts)
+    plan = Plan(starts, luts, infos, gains, corr, zoom, trim, sats, settings, None, notes, auto_luts, removed, blank)
     plan.flags = review_flags(an, plan, args, zooms, dismissed)
+    keep = plan.kept(n)
+    for k, (a, b) in enumerate(zip(starts, starts[1:] + [n])):
+        if not keep[a:b].any():
+            plan.flags[k] = []  # left out of the film: nothing to review
     return plan
 
 
@@ -344,7 +364,10 @@ def process_frames(path: Path, an: dict, plan: Plan, args, first: int = 0, last:
             while loaded < min(i + reach, last + reach, n - 1):
                 ok, frame = cap.read()
                 if not ok:
-                    return
+                    if loaded < i:  # the frame itself can't be read
+                        return
+                    n = loaded + 1  # end of the readable file: fill from what there is
+                    break
                 loaded += 1
                 filler.add(loaded, *stabilized(frame, loaded, an, plan))
             t = plan.trim
@@ -373,11 +396,14 @@ def render(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None:
         tmp, ow, oh, args.fps, args.codec, args.crf, args.out_fps, args.fps_mode, args.denoise
     )
     prog = Progress("render", an["frames"])
-    written = 0
+    keep = plan.kept(an["frames"])
+    written = seen = 0
     try:
         for i, f in process_frames(info.path, an, plan, args):
-            writer.write(f)
-            written += 1
+            seen += 1
+            if keep[i]:
+                writer.write(f)
+                written += 1
             prog.update(i + 1)
         writer.close()
     except BaseException:  # error or Ctrl-C: no half-written film
@@ -386,8 +412,8 @@ def render(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None:
         raise
     prog.done()
     try:
-        if written != an["frames"]:
-            raise RuntimeError(f"only {written} of {an['frames']} frames could be read from the scan")
+        if seen != an["frames"]:
+            raise RuntimeError(f"only {seen} of {an['frames']} frames could be read from the scan")
         packets, duration = count_frames(tmp)
         want = written / args.fps
         if args.out_fps:  # frame-rate conversion: check the duration instead of the frame count
@@ -428,6 +454,8 @@ def preview(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None:
         res = cv2.resize(res, (round(th * res.shape[1] / res.shape[0]), th), interpolation=cv2.INTER_AREA)
         row = np.hstack([raw, np.full((th, 8, 3), 255, np.uint8), res])
         label = f"scene {k + 1}  frames {a}-{b - 1}  ({a / args.fps:.1f}s)"
+        if not plan.kept(n)[a:b].any():
+            label += "  REMOVED (blank film)"
         if args.edges == "zoom":
             label += f"  zoom {plan.zoom[i]:.3f}"
         cv2.putText(row, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
@@ -477,6 +505,8 @@ def write_report(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None
             for k, (a, b, inf) in enumerate(zip(plan.starts, ends, plan.infos))
         ],
         "flagged_scenes": sum(1 for f in (plan.flags or []) if f),
+        "removed": [list(r) for r in plan.removed or []],
+        "removed_frames": int((~plan.kept(n)).sum()),
         "recipe_notes": plan.notes or [],
     }
     if getattr(args, "film_info", None):
@@ -516,6 +546,7 @@ def write_plan(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None:
         "matrices": mats,
         "origins": origins,
         "gains": [round(float(g), 5) for g in plan.gains],
+        "blank_runs": [list(r) for r in plan.blank or []],
         "scenes": [
             {
                 "start": a,
@@ -642,6 +673,10 @@ def main(argv: list[str] | None = None) -> None:
             ow, oh = plan.out_size(an["crop"])
             kept = ow * oh / (an["crop"].w * an["crop"].h) / float(np.mean([plan.zoom[a] for a in plan.starts])) ** 2
             print(f"  {len(plan.starts)} scenes; output {ow}x{oh} = {kept:.1%} of the picture (trim {plan.trim})")
+            if plan.removed:
+                gone = int((~plan.kept(an["frames"])).sum())
+                print(f"  left out: {gone} frames of blank film in {len(plan.removed)} place(s): "
+                      + ", ".join(f"{a}-{b}" if b > a else f"{a}" for a, b in plan.removed))
             write_report(info, an, plan, stem.with_suffix(".report.json"), args)
             write_plan(info, an, plan, stem.with_suffix(".plan.json"), args)
             flagged = [(k, a, f) for k, (a, f) in enumerate(zip(plan.starts, plan.flags)) if f]

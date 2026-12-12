@@ -44,6 +44,8 @@ public struct FilmPlan: Codable, Sendable {
     public var origins: [[Double]]
     public var gains: [Double]
     public var scenes: [Scene]
+    /// Automatically detected blank film (taped joins, leader): inclusive [first, last] runs.
+    public var blankRuns: [[Int]]?
 
     enum CodingKeys: String, CodingKey {
         case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes
@@ -51,6 +53,7 @@ public struct FilmPlan: Codable, Sendable {
         case sourceFrames = "source_frames"
         case pictureSize = "picture_size"
         case outputSize = "output_size"
+        case blankRuns = "blank_runs"
     }
 
     public static func load(_ url: URL) throws -> FilmPlan {
