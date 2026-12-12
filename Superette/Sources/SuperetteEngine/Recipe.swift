@@ -87,6 +87,10 @@ public struct Recipe: Codable, Sendable, Equatable {
     public struct Cuts: Codable, Sendable, Equatable {
         public var add: [Int]?
         public var remove: [Int]?
+        public init(add: [Int]? = nil, remove: [Int]? = nil) {
+            self.add = add
+            self.remove = remove
+        }
     }
 
     public var fps: Double?

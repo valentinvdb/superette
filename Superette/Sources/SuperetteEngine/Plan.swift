@@ -114,10 +114,12 @@ public struct FilmFiles: Sendable {
 /// Plan, recipe and renderer for one film, with the recipe's colour applied.
 public final class Film: @unchecked Sendable {
     public let files: FilmFiles
-    public let plan: FilmPlan
+    public private(set) var plan: FilmPlan
     public let source: FrameSource
-    public let renderer: Renderer
+    public private(set) var renderer: Renderer
     public private(set) var recipe: Recipe
+    private let analysisLock = NSLock()
+    private var analysis: FilmAnalysis?
 
     public init(plan url: URL) async throws {
         files = FilmFiles(plan: url)
@@ -134,6 +136,47 @@ public final class Film: @unchecked Sendable {
     public func apply(_ r: Recipe) throws {
         recipe = r
         for k in plan.scenes.indices { try renderer.setColor(scene: k, overrides: r.effective(k, of: plan)) }
+    }
+
+    /// The native analysis next to the plan (`<name>.analysis`), if there is one:
+    /// with it the plan can be rebuilt when the recipe changes cuts, stability or colour.
+    public var analysisURL: URL { files.folder.appendingPathComponent("\(files.name).analysis") }
+    public var canReplan: Bool { analysis != nil || FileManager.default.fileExists(atPath: analysisURL.path) }
+
+    /// The plan for recipe `r` (from the kept analysis; about 0.3 s, any thread),
+    /// or nil when it is the same as `old` (the current plan, read on the main thread).
+    public func buildPlan(for r: Recipe, comparedTo old: FilmPlan) throws -> FilmPlan? {
+        let an = try analysisLock.withLock {
+            if analysis == nil { analysis = try FilmAnalysis.load(analysisURL) }
+            return analysis!
+        }
+        let new = PlanBuilder.build(an, scan: old.sourceURL, recipe: r)
+        let same = new.scenes.map(\.start) == old.scenes.map(\.start) && new.frames == old.frames
+            && zip(new.gains, old.gains).allSatisfy { abs($0 - $1) < 1e-5 }
+            && zip(new.matrices, old.matrices).allSatisfy { zip($0, $1).allSatisfy { abs($0 - $1) < 1e-4 } }
+            && new.trim.left == old.trim.left && new.trim.right == old.trim.right && new.trim.top == old.trim.top && new.trim.bottom == old.trim.bottom
+            && zip(new.scenes, old.scenes).allSatisfy { $0.flags == $1.flags }
+        return same ? nil : new
+    }
+
+    /// The cuts the analysis finds on its own (before the recipe's edits).
+    public func automaticCuts() throws -> [Int] {
+        let an = try analysisLock.withLock {
+            if analysis == nil { analysis = try FilmAnalysis.load(analysisURL) }
+            return analysis!
+        }
+        let s = PlanSettings()
+        return detectCuts(an.header.diff, minLength: s.minScene, ratio: s.cutRatio, minDiff: s.cutMin)
+    }
+
+    /// Switches to a rebuilt plan (main thread; not while playing or exporting from this renderer)
+    /// and writes it next to the recipe.
+    public func install(_ p: FilmPlan) throws {
+        let r = try renderer.with(plan: p)
+        plan = p
+        renderer = r
+        try apply(recipe)
+        try writePlan(p, to: files.plan)
     }
 
     public func applyScene(_ k: Int) throws {

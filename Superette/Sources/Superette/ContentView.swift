@@ -201,6 +201,31 @@ struct Inspector: View {
                         Text("Detected as blank film, e.g. where two reels were taped together.")
                     }
                 }
+                HStack {
+                    Button("Split Here") { model.splitScene() }.disabled(!model.canSplit)
+                        .help("Start a new scene at the current frame (K)")
+                    Button("Join with Previous") { model.joinWithPrevious() }.disabled(!model.canJoin())
+                        .help("Remove the cut at the start of this scene (⇧K)")
+                }
+            }
+            Section {
+                Picker("Steadiness", selection: Binding(get: { model.stability() }, set: { model.setStability($0) })) {
+                    Text("Off").tag("off")
+                    Text("Light").tag("light")
+                    Text("Normal").tag("normal")
+                    Text("Strong").tag("strong")
+                }
+                .pickerStyle(.segmented)
+                .disabled(!model.canReplan || model.isRemoved(k))
+            } header: {
+                Text("Camera shake")
+            } footer: {
+                if !model.canReplan {
+                    Text("Open the scan itself (not its plan) to change steadiness and cuts.").foregroundStyle(.secondary)
+                } else {
+                    Text("Light keeps more of the camera's own movement; strong holds the picture steadier and crops a little more.")
+                        .foregroundStyle(.secondary)
+                }
             }
             ColorSection(title: "Colour and light", overrides: model.sceneOverrides(), reset: "Reset scene") {
                 model.setScene($0)

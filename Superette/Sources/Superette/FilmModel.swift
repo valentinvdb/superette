@@ -45,7 +45,12 @@ final class FilmModel {
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
-    var plan: FilmPlan? { film?.plan }
+    /// Bumped when the film switches to a rebuilt plan (cuts, stability or colour changed).
+    private(set) var planVersion = 0
+    @ObservationIgnored private var replanTask: Task<Void, Never>?
+    var plan: FilmPlan? { _ = planVersion; return film?.plan }
+    /// Cuts and stability can be changed (the film was opened from its scan, so its analysis is at hand).
+    var canReplan: Bool { _ = planVersion; return film?.canReplan ?? false }
     var frames: Int { plan?.frames ?? 0 }
     var fps: Double { recipe.fps ?? plan?.fps ?? 18 }
     var scene: Int { plan?.scene(of: frame) ?? 0 }
@@ -117,6 +122,44 @@ final class FilmModel {
     }
 
     func cancelPrepare() { prepareTask?.cancel() }
+
+    /// Rebuilds the plan from the kept analysis after a recipe change (debounced, in the
+    /// background) and switches to it when anything differs: scenes, flags, steadiness,
+    /// deflicker (which depends on the scene colour).
+    private func scheduleReplan() {
+        guard let film, film.canReplan else { return }
+        replanTask?.cancel()
+        let r = recipe, old = film.plan
+        replanTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+            let result = await Task.detached(priority: .userInitiated) { Result { try film.buildPlan(for: r, comparedTo: old) } }.value
+            guard !Task.isCancelled, self.film === film else { return }
+            switch result {
+            case .success(let p?):
+                let scenesChanged = p.scenes.map(\.start) != old.scenes.map(\.start)
+                let wasPlaying = isPlaying
+                if scenesChanged { stop() }
+                do {
+                    try film.install(p)
+                } catch {
+                    self.error = error.localizedDescription
+                    return
+                }
+                planVersion += 1
+                if scenesChanged {
+                    thumbnails = [:]
+                    refreshThumbnails(Array(p.scenes.indices), delay: .zero)
+                }
+                redraw()
+                if wasPlaying, scenesChanged { play() }
+            case .success(nil):
+                break
+            case .failure(let e):
+                log.error("replan failed: \(e.localizedDescription, privacy: .public)")
+            }
+        }
+    }
 
     // MARK: frames
 
@@ -257,12 +300,68 @@ final class FilmModel {
         if wasPlaying { play() }
     }
 
+    // MARK: steadiness and cuts
+
+    static let stabilityLevels = ["off", "light", "normal", "strong"]
+
+    func stability(_ k: Int? = nil) -> String {
+        sceneOverrides(k).stability ?? recipe.stability ?? "normal"
+    }
+
+    func setStability(_ s: String, scene k: Int? = nil) {
+        var o = sceneOverrides(k)
+        o.stability = s == "normal" && recipe.stability == nil ? nil : s
+        setScene(o, scene: k)
+    }
+
+    /// A cut can go at the current frame: not on a scene's first frame, not in left-out film.
+    var canSplit: Bool {
+        guard canReplan, let plan else { return false }
+        return plan.scenes[scene].start != frame && !isRemoved(scene)
+    }
+
+    /// Scene `k` can be joined with the one before (neither is left-out blank film).
+    func canJoin(_ k: Int? = nil) -> Bool {
+        let k = k ?? scene
+        return canReplan && k > 0 && !isRemoved(k) && !isRemoved(k - 1) && !isBlank(k) && !isBlank(k - 1)
+    }
+
+    /// New scene from the current frame on (a cut the analysis found within 5 frames moves here).
+    func splitScene() {
+        guard canSplit, let film, let auto = try? film.automaticCuts() else { return }
+        let f = frame
+        var c = recipe.cuts ?? Recipe.Cuts()
+        var remove = (c.remove ?? []).filter { abs($0 - f) > 5 }
+        if !auto.contains(f) {
+            remove += auto.filter { abs($0 - f) <= 5 }
+            c.add = Array(Set((c.add ?? []) + [f])).sorted()
+        }
+        c.remove = remove.isEmpty ? nil : remove.sorted()
+        if c.add?.isEmpty == true { c.add = nil }
+        recipe.cuts = c.add == nil && c.remove == nil ? nil : c
+        changed(scenes: [])
+    }
+
+    /// Removes the cut at the start of scene `k`.
+    func joinWithPrevious(_ k: Int? = nil) {
+        let k = k ?? scene
+        guard canJoin(k), let plan, let film, let auto = try? film.automaticCuts() else { return }
+        let s = plan.scenes[k].start
+        var c = recipe.cuts ?? Recipe.Cuts()
+        c.add = (c.add ?? []).filter { $0 != s }
+        if auto.contains(s) { c.remove = Array(Set((c.remove ?? []) + [s])).sorted() }
+        if c.add?.isEmpty == true { c.add = nil }
+        recipe.cuts = c.add == nil && c.remove == nil ? nil : c
+        changed(scenes: [])
+    }
+
     private func changed(scenes: [Int]?) {
         do {
             try film?.update(recipe, scenes: scenes)
         } catch {
             self.error = error.localizedDescription
         }
+        scheduleReplan()
         redraw()
         scheduleSave()
         if let plan { refreshThumbnails(scenes ?? Array(plan.scenes.indices)) }

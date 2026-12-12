@@ -64,6 +64,11 @@ struct SuperetteApp: App {
                 Button("Previous Scene") { model.goToScene(model.scene - 1) }.keyboardShortcut(.upArrow, modifiers: [])
                 Button("Next Scene") { model.goToScene(model.scene + 1) }.keyboardShortcut(.downArrow, modifiers: [])
                 Button("Next Flagged Scene") { model.nextFlagged() }.keyboardShortcut("n", modifiers: [])
+                Divider()
+                Button("Split Scene Here") { model.splitScene() }.keyboardShortcut("k", modifiers: [])
+                    .disabled(!model.canSplit)
+                Button("Join with Previous Scene") { model.joinWithPrevious() }.keyboardShortcut("k", modifiers: [.shift])
+                    .disabled(!model.canJoin())
             }
             CommandMenu("View") {
                 Picker("Show", selection: Bindable(model).mode) {

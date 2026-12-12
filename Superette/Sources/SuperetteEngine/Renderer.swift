@@ -61,6 +61,22 @@ public final class Renderer: @unchecked Sendable {
         for k in plan.scenes.indices { try setColor(scene: k, overrides: Overrides()) }
     }
 
+    private init(plan: FilmPlan, sharing r: Renderer) throws {
+        device = r.device
+        queue = r.queue
+        library = r.library
+        rgbPipeline = r.rgbPipeline
+        yuvPipeline = r.yuvPipeline
+        textureCache = r.textureCache
+        identityLUT = r.identityLUT
+        self.plan = plan
+        luts = plan.scenes.map { _ in r.identityLUT }
+        saturations = plan.scenes.map { _ in 1 }
+    }
+
+    /// A renderer for another plan of the same film, sharing the GPU set-up (colour still to be set).
+    public func with(plan: FilmPlan) throws -> Renderer { try Renderer(plan: plan, sharing: self) }
+
     static func makeLUT(_ device: MTLDevice, _ lut: [[Double]]) throws -> MTLTexture {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 256, height: 1, mipmapped: false)
         d.usage = .shaderRead
