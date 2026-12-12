@@ -14,6 +14,9 @@ superette-cli: the Superette engine without the app
   superette-cli export PLAN [-o FILE] [--frames A-B] [--preset highQuality|compatible]
       render the film (or a frame range) to a verified MP4
 
+  superette-cli analyse SCAN [-o FILE.json]
+      native analysis (so far: sprocket tracking and crop), written as JSON
+
 PLAN is a <name>.plan.json written by `super8 --preview-only`; its
 <name>.recipe.json is applied if present.
 """
@@ -95,6 +98,28 @@ let outArg = option(&args, "-o")
 let modeArg = option(&args, "--mode")
 let framesArg = option(&args, "--frames")
 let presetArg = option(&args, "--preset")
+
+if command == "analyse" {
+    do {
+        let source = try await FrameSource(url: planURL)
+        let t0 = Date()
+        let g = try analyseGeometry(source, converter: try ScanConverter()) { done, total in
+            if done % 200 == 0 || done == total { print("  pass 1: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
+        }
+        let dt = Date().timeIntervalSince(t0)
+        print(String(format: "\n%d frames in %.1f s (%.0f fps)", g.centers.count, dt, Double(g.centers.count) / dt))
+        print("sprocket: \(g.sprocket.side) side, x \(g.sprocket.x0)-\(g.sprocket.x1), height \(g.sprocket.height)px")
+        print("tracked on \(Int(Double(g.valid.filter { $0 }.count) / Double(g.valid.count) * 100))% of frames; crop \(g.crop.w)x\(g.crop.h), borders \(g.crop.borderFound ? "found" : "NOT found")")
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let out = URL(fileURLWithPath: outArg ?? "analysis.json")
+        try enc.encode(g).write(to: out)
+        print("-> \(out.path)")
+    } catch {
+        fail("\(error.localizedDescription)")
+    }
+    exit(0)
+}
 
 do {
     let film = try await Film(plan: planURL)

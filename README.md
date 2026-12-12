@@ -115,7 +115,10 @@ cd Superette
 swift run -c release superette-cli frame ../processed/NAME.plan.json 1500 -o frames   # PNG, to compare
 swift run -c release superette-cli export ../processed/NAME.plan.json                  # whole film
 swift test
+swift run -c release superette-cli analyse ../raw/NAME.mp4 -o NAME.analysis.json         # native analysis, so far pass 1
 ```
+
+Native analysis (milestone 3) has started: sprocket tracking and crop detection are ported (`Geometry.swift`) and run at about 250 fps. On a reference film they give the same crop and sprocket edge as Python (within 0.04 px) and the same vertical anchor within about 0.4 px. Scene cuts, colour statistics and camera motion are next.
 
 Checked against the Python output: same frames, geometry within a fraction of a pixel, colour within one level on average; a whole film exports in about 20 s (~200 fps on an M2) instead of ~9 min. Not yet in the native app: edge fill (the trim hides most of it; a few frames show repeated edge pixels), changing cuts or stability, and recomputing deflicker after colour changes (it uses the automatic gains).
 
