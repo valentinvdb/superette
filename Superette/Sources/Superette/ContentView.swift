@@ -21,11 +21,18 @@ struct ContentView: View {
             }
         } detail: {
             if model.film != nil, model.preparing == nil {
-                VStack(spacing: 0) {
-                    ViewerView(model: model)
-                        .frame(minWidth: 400, minHeight: 300)
-                    Transport(model: model)
+                Group {
+                    if model.contactSheet {
+                        ContactSheet(model: model)
+                    } else {
+                        VStack(spacing: 0) {
+                            ViewerView(model: model)
+                                .frame(minWidth: 400, minHeight: 300)
+                            Transport(model: model)
+                        }
+                    }
                 }
+                .frame(minWidth: 400, minHeight: 300)
                 .inspector(isPresented: $showInspector) {
                     Inspector(model: model)
                         .inspectorColumnWidth(min: 250, ideal: 280)
@@ -43,6 +50,8 @@ struct ContentView: View {
                 }
                 Button("Export…", systemImage: "square.and.arrow.up") { exportPanel(model) }
                     .disabled(model.film == nil || model.isExporting)
+                Toggle(isOn: $model.contactSheet) { Label("Contact Sheet", systemImage: "square.grid.2x2") }
+                    .disabled(model.film == nil).help("All scenes at a glance (G)")
                 Button("Inspector", systemImage: "sidebar.right") { showInspector.toggle() }
                     .disabled(model.film == nil)
             }
@@ -322,6 +331,57 @@ struct FilmInfoSection: View {
         model.setInfo("year", year)
         model.setInfo("place", place)
         model.setInfo("description", description)
+    }
+}
+
+/// All scenes of the film at a glance, with their current colour: for spotting a
+/// scene that doesn't match the others without playing the film.
+struct ContactSheet: View {
+    let model: FilmModel
+
+    var body: some View {
+        let plan = model.plan!
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 320), spacing: 10)], spacing: 12) {
+                    ForEach(plan.scenes.indices, id: \.self) { k in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Group {
+                                if let img = model.thumbnails[k] {
+                                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                                } else {
+                                    Rectangle().fill(.quaternary).aspectRatio(4 / 3, contentMode: .fit)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: k == model.scene ? 3 : 0))
+                            .opacity(model.isRemoved(k) ? 0.35 : 1)
+                            HStack(spacing: 4) {
+                                Text("\(k + 1)").bold()
+                                Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit().foregroundStyle(.secondary)
+                                Spacer()
+                                if model.isAdjusted(k) { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary) }
+                                if !model.flags(k).isEmpty {
+                                    Image(systemName: "flag.fill").foregroundStyle(.orange)
+                                        .help(model.flags(k).map(\.text).joined(separator: "\n"))
+                                }
+                            }
+                            .font(.caption)
+                        }
+                        .id(k)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            model.goToScene(k)
+                            model.contactSheet = false
+                        }
+                        .onTapGesture { model.goToScene(k) }
+                        .help("Click to select, double-click to open in the viewer")
+                    }
+                }
+                .padding(12)
+            }
+            .onAppear { proxy.scrollTo(model.scene, anchor: .center) }
+        }
     }
 }
 

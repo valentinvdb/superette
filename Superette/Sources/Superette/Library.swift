@@ -3,6 +3,7 @@ import ImageIO
 import Observation
 import SuperetteEngine
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// The archive: every scan in a folder (and its subfolders). Each film's files
 /// (analysis, plan, recipe, export) live in the `processed` folder the Python
@@ -118,7 +119,9 @@ final class Library {
         it.flagged = plan.scenes.filter { !$0.flags.isEmpty }.count
         it.status = .ready
         let fm = FileManager.default
-        if let (_, o) = files.latestOutput() {
+        if let rec = ExportRecord.load(forPlan: files.plan), fm.fileExists(atPath: rec.file) {
+            it.status = rec.recipeHash == recipe.contentHash ? .exported : .changed
+        } else if let (_, o) = files.latestOutput() {  // exported by the Python tool: compare dates
             let r = (try? fm.attributesOfItem(atPath: files.recipe.path))?[.modificationDate] as? Date
             it.status = r.map { $0 > o } == true ? .changed : .exported
         }
@@ -255,6 +258,8 @@ final class Library {
         let films = toExport.map(\.files)
         guard !films.isEmpty else { return }
         batchMessage = nil
+        // ask once, so the end of a long batch can be announced
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         batchTask = Task {
             var done = 0, failed: [String] = []
             for (n, files) in films.enumerated() {
@@ -268,11 +273,12 @@ final class Library {
                     for k in plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan)) }
                     let fps = recipe.fps ?? plan.fps
                     let out = files.output(fps: rate ?? fps, ext: preset.fileExtension)
-                    _ = try await Exporter.export(renderer: renderer, source: source, to: out, preset: preset,
+                    let r = try await Exporter.export(renderer: renderer, source: source, to: out, preset: preset,
                                                   fps: fps, outputFPS: rate, kept: recipe.keptFrames(of: plan),
                                                   info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }
                     }
+                    try ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, recipe: recipe).save(forPlan: files.plan)
                 }
                 do {
                     try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
@@ -290,6 +296,11 @@ final class Library {
             if !failed.isEmpty { msg += "; failed: " + failed.joined(separator: "; ") }
             if Task.isCancelled { msg += " (stopped)" }
             batchMessage = msg
+            let note = UNMutableNotificationContent()
+            note.title = failed.isEmpty ? "Export finished" : "Export finished with problems"
+            note.body = msg
+            note.sound = .default
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "batch-export", content: note, trigger: nil))
         }
     }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Manual adjustments for one scene or the whole film. A missing value means
@@ -145,6 +146,14 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.keep?.isEmpty == true { r.keep = nil }
         if r.remove?.isEmpty == true { r.remove = nil }
         return r
+    }
+
+    /// Fingerprint of the user's decisions (ignores formatting and neutral values).
+    public var contentHash: String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let data = (try? enc.encode(normalized())) ?? Data()
+        return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     public func save(_ url: URL) throws {

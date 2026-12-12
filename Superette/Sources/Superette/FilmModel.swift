@@ -30,6 +30,10 @@ final class FilmModel {
     var mode: ViewMode = .restored {
         didSet { redraw() }
     }
+    /// The detail area shows all scenes as a grid instead of the viewer.
+    var contactSheet = false {
+        didSet { if !contactSheet { redraw() } }
+    }
     var zoom100 = false {
         didSet { redraw() }
     }
@@ -576,7 +580,9 @@ final class FilmModel {
                                                   info: FilmInfo(recipe: recipe, name: film.files.name)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
+                try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, recipe: recipe).save(forPlan: film.files.plan)
                 await MainActor.run {
+                    self.refreshLibrary()
                     self.exportMessage = String(format: "Exported %@ (%d frames, checked) in %.0f s", url.lastPathComponent, r.frames, r.seconds)
                 }
             } catch is CancellationError {

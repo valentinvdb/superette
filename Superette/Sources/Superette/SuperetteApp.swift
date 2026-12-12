@@ -92,6 +92,8 @@ struct SuperetteApp: App {
                 }
                 .pickerStyle(.inline)
                 Toggle("100% Zoom", isOn: Bindable(model).zoom100).keyboardShortcut("z", modifiers: [])
+                Toggle("Contact Sheet", isOn: Bindable(model).contactSheet).keyboardShortcut("g", modifiers: [])
+                    .disabled(model.film == nil)
             }
         }
     }

@@ -89,6 +89,50 @@ public struct FilmInfo: Sendable {
     }
 }
 
+/// What a film was last exported with: `<name>.export.json` next to its plan. A film
+/// counts as changed since export when its recipe no longer matches.
+public struct ExportRecord: Codable, Sendable {
+    public static let engineVersion = "superette-1"
+
+    public var file: String
+    public var date: Date
+    public var preset: String
+    public var fps: Double
+    public var outputFPS: Double?
+    public var frames: Int
+    public var recipeHash: String
+    public var engine: String
+
+    public init(result r: ExportResult, preset: ExportPreset, fps: Double, outputFPS: Double?, recipe: Recipe) {
+        file = r.url.path
+        date = Date()
+        self.preset = preset.rawValue
+        self.fps = fps
+        self.outputFPS = outputFPS
+        frames = r.frames
+        recipeHash = recipe.contentHash
+        engine = Self.engineVersion
+    }
+
+    public static func url(forPlan plan: URL) -> URL {
+        let f = FilmFiles(plan: plan)
+        return f.folder.appendingPathComponent("\(f.name).export.json")
+    }
+
+    public func save(forPlan plan: URL) throws {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(self).write(to: Self.url(forPlan: plan), options: .atomic)
+    }
+
+    public static func load(forPlan plan: URL) -> ExportRecord? {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return (try? Data(contentsOf: url(forPlan: plan))).flatMap { try? dec.decode(ExportRecord.self, from: $0) }
+    }
+}
+
 public struct ExportResult: Sendable {
     public var url: URL
     public var frames: Int

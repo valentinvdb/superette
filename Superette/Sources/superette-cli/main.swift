@@ -86,6 +86,7 @@ func export(_ film: Film, out: URL, range: Range<Int>?, preset: ExportPreset, ra
             fflush(stdout)
         }
     }
+    if range == nil { try? ExportRecord(result: r, preset: preset, fps: film.fps, outputFPS: rate, recipe: film.recipe).save(forPlan: film.files.plan) }
     let size = (try? FileManager.default.attributesOfItem(atPath: r.url.path)[.size] as? Int) ?? 0
     print(String(format: "checked: %d frames, %.1fs; %.1f MB; %.1f s (%.1f fps)", r.frames, r.duration,
                  Double(size) / 1e6, r.seconds, Double(r.frames) / r.seconds))
