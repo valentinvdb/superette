@@ -112,10 +112,21 @@ if command == "analyse" {
         print(String(format: "\n%d frames in %.1f s (%.0f fps)", g.centers.count, dt, Double(g.centers.count) / dt))
         print("sprocket: \(g.sprocket.side) side, x \(g.sprocket.x0)-\(g.sprocket.x1), height \(g.sprocket.height)px")
         print("tracked on \(Int(Double(g.valid.filter { $0 }.count) / Double(g.valid.count) * 100))% of frames; crop \(g.crop.w)x\(g.crop.h), borders \(g.crop.borderFound ? "found" : "NOT found")")
+        let t1 = Date()
+        let st = try analyseStatistics(source, converter: try ScanConverter(), geometry: g) { done, total in
+            if done % 200 == 0 || done == total { print("  pass 2: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
+        }
+        let dt2 = Date().timeIntervalSince(t1)
+        let cuts = detectCuts(st.diff)
+        print(String(format: "\npass 2 (statistics): %.1f s (%.0f fps); %d scenes", dt2, Double(st.diff.count) / dt2, cuts.count))
+        struct Out: Encodable { let geometry: GeometryResult; let diff: [Double]; let cuts: [Int]; let thumbSize: [Int] }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let out = URL(fileURLWithPath: outArg ?? "analysis.json")
-        try enc.encode(g).write(to: out)
+        try enc.encode(Out(geometry: g, diff: st.diff, cuts: cuts, thumbSize: st.thumbSize)).write(to: out)
+        // bulky arrays as raw binary next to it: int32 (n, 3, 256) and uint8 (n, h, w, 3)
+        try st.hists.flatMap { $0.flatMap { $0 } }.withUnsafeBytes { Data($0) }.write(to: out.deletingPathExtension().appendingPathExtension("hists.bin"))
+        try Data(st.thumbs.flatMap { $0 }).write(to: out.deletingPathExtension().appendingPathExtension("thumbs.bin"))
         print("-> \(out.path)")
     } catch {
         fail("\(error.localizedDescription)")
