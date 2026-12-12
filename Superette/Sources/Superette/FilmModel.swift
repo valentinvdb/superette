@@ -555,14 +555,14 @@ final class FilmModel {
         saveNow()
         exportProgress = 0
         exportMessage = "Exporting \(url.lastPathComponent)…"
-        let fps = self.fps, recipe = self.recipe
+        let fps = self.fps, recipe = self.recipe, preset = exportPreset, rate = exportRate
         exportTask = Task.detached(priority: .utility) {
             do {
                 // own renderer with the settings as they are now: edits during export don't leak into it
                 let renderer = try Renderer(plan: film.plan)
                 for k in film.plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: film.plan)) }
-                let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, fps: fps,
-                                                  kept: recipe.keptFrames(of: film.plan)) { done, total in
+                let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, preset: preset, fps: fps,
+                                                  outputFPS: rate, kept: recipe.keptFrames(of: film.plan)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
                 await MainActor.run {
@@ -583,6 +583,16 @@ final class FilmModel {
     func cancelExport() { exportTask?.cancel() }
 
     func defaultExportURL() -> URL? {
-        film?.files.output(fps: fps)
+        film?.files.output(fps: exportRate ?? fps, ext: exportPreset.fileExtension)
+    }
+
+    /// Export settings (also for the library's batch export), remembered between launches.
+    var exportPreset: ExportPreset = ExportPreset(rawValue: UserDefaults.standard.string(forKey: "exportPreset") ?? "") ?? .highQuality {
+        didSet { UserDefaults.standard.set(exportPreset.rawValue, forKey: "exportPreset") }
+    }
+
+    /// Standard frame rate reached by repeating frames (nil: one frame per film frame, at the film's speed).
+    var exportRate: Double? = { let v = UserDefaults.standard.double(forKey: "exportRate"); return v > 0 ? v : nil }() {
+        didSet { UserDefaults.standard.set(exportRate ?? 0, forKey: "exportRate") }
     }
 }

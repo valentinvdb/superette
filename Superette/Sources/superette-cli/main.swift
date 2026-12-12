@@ -11,7 +11,7 @@ superette-cli: the Superette engine without the app
 
   superette-cli frame  PLAN FRAME [FRAME ...] [-o DIR] [--mode restored|before|original]
       write finished frames as PNG (to compare with tools/reference_frame.py)
-  superette-cli export PLAN [-o FILE] [--frames A-B] [--preset highQuality|compatible]
+  superette-cli export PLAN [-o FILE] [--frames A-B] [--preset highQuality|compatible|small|master] [--rate 25]
       render the film (or a frame range) to a verified MP4
 
   superette-cli thumbs PLAN [-o DIR]
@@ -74,11 +74,11 @@ func frames(_ film: Film, _ indices: [Int], out: URL, mode: ViewMode) throws {
     }
 }
 
-func export(_ film: Film, out: URL, range: Range<Int>?, preset: ExportPreset) async throws {
+func export(_ film: Film, out: URL, range: Range<Int>?, preset: ExportPreset, rate: Double?) async throws {
     print("\(film.files.name): \(film.plan.frames) frames, \(film.plan.outputWidth)x\(film.plan.outputHeight) at \(film.fps) fps")
     let last = LockedInt()
     let r = try await Exporter.export(renderer: film.renderer, source: film.source, to: out, preset: preset, fps: film.fps,
-                                      frames: range, kept: film.recipe.keptFrames(of: film.plan)) { done, total in
+                                      outputFPS: rate, frames: range, kept: film.recipe.keptFrames(of: film.plan)) { done, total in
         if done == total || done - last.value >= 100 {
             last.value = done
             print("  \(done)/\(total)", terminator: done == total ? "\n" : "\r")
@@ -103,6 +103,7 @@ let outArg = option(&args, "-o")
 let modeArg = option(&args, "--mode")
 let framesArg = option(&args, "--frames")
 let presetArg = option(&args, "--preset")
+let rateArg = option(&args, "--rate")
 let analysisArg = option(&args, "--analysis")
 
 if command == "analyse" || command == "plan" {
@@ -163,8 +164,10 @@ do {
             range = p[0] ..< p[1] + 1
         }
         guard let preset = ExportPreset(rawValue: presetArg ?? "highQuality") else { fail("unknown preset \(presetArg!)") }
-        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: film.fps)
-        try await export(film, out: out, range: range, preset: preset)
+        let rate = rateArg.flatMap(Double.init)
+        if rateArg != nil, rate == nil || rate! < film.fps { fail("--rate needs a frame rate at least the film's (\(film.fps))") }
+        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: rate ?? film.fps, ext: preset.fileExtension)
+        try await export(film, out: out, range: range, preset: preset, rate: rate)
     case "thumbs":
         let dir = URL(fileURLWithPath: outArg ?? "thumbs")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

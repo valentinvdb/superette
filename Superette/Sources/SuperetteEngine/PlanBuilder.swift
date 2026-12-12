@@ -412,7 +412,8 @@ public struct ScanFiles: Sendable {
     public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
 
     /// The exported film, as the Python tool names it: `<name>_18fps.mp4`.
-    public func output(fps: Double) -> URL { FilmFiles(plan: plan).output(fps: fps) }
+    public func output(fps: Double, ext: String = "mp4") -> URL { FilmFiles(plan: plan).output(fps: fps, ext: ext) }
+    public func latestOutput() -> (URL, Date)? { FilmFiles(plan: plan).latestOutput() }
 
     /// The analysis next to the plan is up to date with the scan.
     public var isAnalysed: Bool {

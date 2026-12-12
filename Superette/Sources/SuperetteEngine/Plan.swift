@@ -105,9 +105,25 @@ public struct FilmFiles: Sendable {
     public var folder: URL { plan.deletingLastPathComponent() }
     public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
 
-    public func output(fps: Double, in folder: URL? = nil) -> URL {
+    /// `<name>_<rate>fps.<ext>`, as the Python tool names its output (the rate is the
+    /// file's: the standard rate when frames are repeated to reach one).
+    public func output(fps: Double, ext: String = "mp4", in folder: URL? = nil) -> URL {
         let f = fps == fps.rounded() ? String(Int(fps)) : String(fps)
-        return (folder ?? self.folder).appendingPathComponent("\(name)_\(f)fps.mp4")
+        return (folder ?? self.folder).appendingPathComponent("\(name)_\(f)fps.\(ext)")
+    }
+
+    /// The most recent export of the film in its folder, whatever its rate or format.
+    public func latestOutput() -> (URL, Date)? {
+        let fm = FileManager.default
+        guard let all = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
+        let prefix = name + "_"
+        return all.compactMap { u -> (URL, Date)? in
+            let n = u.lastPathComponent
+            guard n.hasPrefix(prefix), ["mp4", "mov"].contains(u.pathExtension.lowercased()), !n.contains(".partial."),
+                  n.dropFirst(prefix.count).range(of: #"^\d+(\.\d+)?fps\.[a-z0-9]+$"#, options: .regularExpression) != nil,
+                  let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
+            return (u, d)
+        }.max { $0.1 < $1.1 }
     }
 }
 

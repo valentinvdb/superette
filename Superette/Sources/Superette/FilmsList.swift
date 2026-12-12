@@ -37,15 +37,14 @@ struct FilmsList: View {
                                 Button("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }
                                 if it.status == .exported || it.status == .changed {
                                     Button("Show Export in Finder") {
-                                        let r = (try? Recipe.load(it.files.recipe))?.fps
-                                        NSWorkspace.shared.activateFileViewerSelecting([it.files.output(fps: r ?? 18)])
+                                        if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
                                     }
                                 }
                             }
                     }
                 }
                 Divider()
-                LibraryFooter(library: library)
+                LibraryFooter(model: model)
             }
         }
     }
@@ -105,7 +104,9 @@ struct FilmRow: View {
 }
 
 struct LibraryFooter: View {
-    let library: Library
+    let model: FilmModel
+    var library: Library { model.library }
+    @State private var showOptions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -127,9 +128,14 @@ struct LibraryFooter: View {
                     Button("Stop") { library.cancelExport() }.controlSize(.small)
                 }
             } else {
-                Button("Export \(library.toExport.count) Films") { library.exportAll() }
-                    .disabled(library.toExport.isEmpty)
-                    .help("Exports every analysed film that is not exported yet or changed since, next to its plan")
+                HStack {
+                    Button("Export \(library.toExport.count) Films") { library.exportAll(preset: model.exportPreset, rate: model.exportRate) }
+                        .disabled(library.toExport.isEmpty)
+                        .help("Exports every analysed film that is not exported yet or changed since, next to its plan")
+                    Button("Options", systemImage: "gearshape") { showOptions.toggle() }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        .popover(isPresented: $showOptions) { ExportOptions(model: model) }
+                }
             }
             if let m = library.batchMessage {
                 Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(3)

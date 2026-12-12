@@ -117,9 +117,8 @@ final class Library {
         it.scenes = plan.scenes.count
         it.flagged = plan.scenes.filter { !$0.flags.isEmpty }.count
         it.status = .ready
-        let out = files.output(fps: recipe.fps ?? plan.fps)
         let fm = FileManager.default
-        if let o = (try? fm.attributesOfItem(atPath: out.path))?[.modificationDate] as? Date {
+        if let (_, o) = files.latestOutput() {
             let r = (try? fm.attributesOfItem(atPath: files.recipe.path))?[.modificationDate] as? Date
             it.status = r.map { $0 > o } == true ? .changed : .exported
         }
@@ -251,7 +250,7 @@ final class Library {
     var toExport: [Item] { items.filter { $0.status == .ready || $0.status == .changed } }
 
     /// Exports every film not yet exported (or changed since), next to its plan, one after another.
-    func exportAll(preset: ExportPreset = .highQuality) {
+    func exportAll(preset: ExportPreset = .highQuality, rate: Double? = nil) {
         guard batchTask == nil else { return }
         let films = toExport.map(\.files)
         guard !films.isEmpty else { return }
@@ -268,8 +267,9 @@ final class Library {
                     let renderer = try Renderer(plan: plan)
                     for k in plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan)) }
                     let fps = recipe.fps ?? plan.fps
-                    _ = try await Exporter.export(renderer: renderer, source: source, to: files.output(fps: fps), preset: preset,
-                                                  fps: fps, kept: recipe.keptFrames(of: plan)) { d, total in
+                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension)
+                    _ = try await Exporter.export(renderer: renderer, source: source, to: out, preset: preset,
+                                                  fps: fps, outputFPS: rate, kept: recipe.keptFrames(of: plan)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }
                     }
                 }

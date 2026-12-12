@@ -70,8 +70,37 @@ func exportPanel(_ model: FilmModel) {
     let panel = NSSavePanel()
     panel.nameFieldStringValue = url.lastPathComponent
     panel.directoryURL = url.deletingLastPathComponent()
-    panel.allowedContentTypes = [.mpeg4Movie]
+    panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
+    let accessory = NSHostingView(rootView: ExportOptions(model: model) {
+        // keep the file name in step with the format and rate
+        guard let u = model.defaultExportURL() else { return }
+        panel.nameFieldStringValue = u.lastPathComponent
+    })
+    accessory.frame.size = accessory.fittingSize
+    panel.accessoryView = accessory
     if panel.runModal() == .OK, let dest = panel.url { model.export(to: dest) }
+}
+
+/// Format and frame rate for exports (single film and the library's batch).
+struct ExportOptions: View {
+    @Bindable var model: FilmModel
+    var changed: () -> Void = {}
+
+    var body: some View {
+        Form {
+            Picker("Format", selection: $model.exportPreset) {
+                ForEach(ExportPreset.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Picker("Frame rate", selection: $model.exportRate) {
+                Text("Film speed (one frame per film frame)").tag(Double?.none)
+                ForEach([24.0, 25, 30], id: \.self) { Text("\(Int($0)) fps (frames repeated)").tag(Double?.some($0)) }
+            }
+        }
+        .padding(12)
+        .frame(width: 420)
+        .onChange(of: model.exportPreset) { changed() }
+        .onChange(of: model.exportRate) { changed() }
+    }
 }
 
 struct EmptyState: View {

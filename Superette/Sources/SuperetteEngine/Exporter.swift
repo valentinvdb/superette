@@ -3,18 +3,56 @@ import Metal
 import VideoToolbox
 
 public enum ExportPreset: String, CaseIterable, Sendable {
-    /// HEVC 10-bit: watching and keeping.
+    /// HEVC 10-bit MP4: watching and keeping.
     case highQuality
-    /// H.264 8-bit: older devices and TVs.
+    /// H.264 8-bit MP4: older devices and TVs.
     case compatible
+    /// HEVC 10-bit MP4 at a lower bitrate: sharing.
+    case small
+    /// ProRes 422 HQ MOV: further editing; large.
+    case master
 
-    var codec: AVVideoCodecType { self == .highQuality ? .hevc : .h264 }
-    var pixelFormat: OSType {
-        self == .highQuality ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    public var title: String {
+        switch self {
+        case .highQuality: "High quality (HEVC)"
+        case .compatible: "Compatible (H.264)"
+        case .small: "Small (HEVC, for sharing)"
+        case .master: "Master (ProRes 422 HQ)"
+        }
     }
-    var profile: String { self == .highQuality ? kVTProfileLevel_HEVC_Main10_AutoLevel as String : AVVideoProfileLevelH264HighAutoLevel }
+
+    public var fileExtension: String { self == .master ? "mov" : "mp4" }
+    var fileType: AVFileType { self == .master ? .mov : .mp4 }
+
+    var codec: AVVideoCodecType {
+        switch self {
+        case .highQuality, .small: .hevc
+        case .compatible: .h264
+        case .master: .proRes422HQ
+        }
+    }
+
+    var pixelFormat: OSType {
+        self == .compatible ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+    }
+
+    var profile: String? {
+        switch self {
+        case .highQuality, .small: kVTProfileLevel_HEVC_Main10_AutoLevel as String
+        case .compatible: AVVideoProfileLevelH264HighAutoLevel
+        case .master: nil
+        }
+    }
+
     /// bits per pixel per frame; about the size of the Python CRF 20 (HEVC) / CRF 18 (H.264) output
-    var bitsPerPixel: Double { self == .highQuality ? 0.30 : 0.45 }
+    var bitsPerPixel: Double? {
+        switch self {
+        case .highQuality: 0.30
+        case .compatible: 0.45
+        case .small: 0.12
+        case .master: nil
+        }
+    }
 }
 
 public struct ExportResult: Sendable {
@@ -33,35 +71,42 @@ public enum Exporter {
 
     public static func export(
         renderer: Renderer, source: FrameSource, to url: URL, preset: ExportPreset = .highQuality,
-        fps: Double? = nil, frames range: Range<Int>? = nil, kept: [Bool]? = nil, progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
+        fps: Double? = nil, outputFPS: Double? = nil, frames range: Range<Int>? = nil, kept: [Bool]? = nil,
+        progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> ExportResult {
         let plan = renderer.plan
         let fps = fps ?? plan.fps
+        // a standard rate (24/25/30) is reached by showing film frames more than once: speed and duration don't change
+        let outFPS = outputFPS ?? fps
         let range = range ?? 0 ..< plan.frames
         let started = Date()
         let tmp = partialURL(url)
         try? FileManager.default.removeItem(at: tmp)
-        let writer = try AVAssetWriter(outputURL: tmp, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: tmp, fileType: preset.fileType)
         let w = plan.outputWidth, h = plan.outputHeight
         let rec709: [String: Any] = [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
         ]
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        var settings: [String: Any] = [
             AVVideoCodecKey: preset.codec,
             AVVideoWidthKey: w,
             AVVideoHeightKey: h,
             AVVideoColorPropertiesKey: rec709,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(Double(w * h) * fps * preset.bitsPerPixel),
-                AVVideoProfileLevelKey: preset.profile,
-                AVVideoExpectedSourceFrameRateKey: fps,
-                AVVideoMaxKeyFrameIntervalKey: Int((fps * 2).rounded()),
-            ],
-        ])
+        ]
+        if let bpp = preset.bitsPerPixel, let profile = preset.profile {
+            settings[AVVideoCompressionPropertiesKey] = [
+                // repeated frames cost next to nothing: the bitrate follows the film's own frames
+                AVVideoAverageBitRateKey: Int(Double(w * h) * fps * bpp),
+                AVVideoProfileLevelKey: profile,
+                AVVideoExpectedSourceFrameRateKey: outFPS,
+                AVVideoMaxKeyFrameIntervalKey: Int((outFPS * 2).rounded()),
+            ]
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        let timescale = CMTimeScale((fps * 1000).rounded())
+        let timescale = CMTimeScale((outFPS * 1000).rounded())
         input.mediaTimeScale = timescale
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: preset.pixelFormat,
@@ -76,7 +121,7 @@ public enum Exporter {
 
         let keep = kept ?? [Bool](repeating: true, count: plan.frames)
         let expected = range.filter { keep[$0] }.count
-        var written = 0, seen = 0
+        var written = 0, seen = 0, appended = 0
         do {
             let reader = try source.reader(from: range.lowerBound, to: range.upperBound - 1)
             var inFlight: [MTLCommandBuffer] = []
@@ -92,10 +137,18 @@ public enum Exporter {
                         if writer.status == .failed { throw writer.error ?? EngineError("encoder failed") }
                         try await_(0.002)
                     }
-                    _ = i
-                    let t = CMTime(value: CMTimeValue(written) * 1000, timescale: timescale)
-                    guard adaptor.append(pb, withPresentationTime: t) else {
-                        throw EngineError("encoder refused frame \(i): \(writer.error?.localizedDescription ?? "")")
+                    // output frames showing film frame `written`: those starting in [written, written + 1) / fps
+                    let copies = Int((Double(written + 1) * outFPS / fps - 1e-9).rounded(.down)) - Int((Double(written) * outFPS / fps - 1e-9).rounded(.down))
+                    for _ in 0 ..< copies {
+                        while !input.isReadyForMoreMediaData {
+                            if writer.status == .failed { throw writer.error ?? EngineError("encoder failed") }
+                            try await_(0.002)
+                        }
+                        let t = CMTime(value: CMTimeValue(appended) * 1000, timescale: timescale)
+                        guard adaptor.append(pb, withPresentationTime: t) else {
+                            throw EngineError("encoder refused frame \(i): \(writer.error?.localizedDescription ?? "")")
+                        }
+                        appended += 1
                     }
                     written += 1
                     progress(written, expected)
@@ -136,8 +189,8 @@ public enum Exporter {
 
             let (count, duration) = try await countFrames(tmp)
             let want = Double(written) / fps
-            guard count == written, abs(duration - want) <= 2 / fps else {
-                throw EngineError(String(format: "output check failed: %d frames, %.2fs (expected %d frames, %.2fs)", count, duration, written, want))
+            guard count == appended, abs(duration - want) <= 2 / fps else {
+                throw EngineError(String(format: "output check failed: %d frames, %.2fs (expected %d frames, %.2fs)", count, duration, appended, want))
             }
             if FileManager.default.fileExists(atPath: url.path) { _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp) }
             else { try FileManager.default.moveItem(at: tmp, to: url) }
