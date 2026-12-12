@@ -13,8 +13,15 @@ final class FilmModel {
     private(set) var recipe = Recipe()
     var error: String?
     var loading = false
+    /// The library the film belongs to; it also runs every analysis.
+    let library: Library
+    /// The scan being opened (analysed first, if needed).
+    private(set) var preparingFiles: ScanFiles?
     /// While a scan is being analysed: progress 0...1 and what is happening.
-    private(set) var preparing: (fraction: Double, what: String)?
+    var preparing: (fraction: Double, what: String)? {
+        guard let f = preparingFiles else { return nil }
+        return library.analysing[f.name] ?? (1, "Opening")
+    }
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
 
     var frame = 0 {
@@ -69,7 +76,13 @@ final class FilmModel {
             prepare(scan: url)
             return
         }
+        openedScan = nil
+        loadPlan(url)
+    }
+
+    private func loadPlan(_ url: URL) {
         stop()
+        saveNow()
         loading = true
         error = nil
         Task {
@@ -91,37 +104,45 @@ final class FilmModel {
         }
     }
 
+    init(library: Library) {
+        self.library = library
+    }
+
     private func prepare(scan: URL) {
         guard prepareTask == nil else { return }
         stop()
         saveNow()
         error = nil
-        preparing = (0, "Opening the scan")
-        let files = ScanFiles(scan: scan, folder: ScanFiles.defaultFolder(for: scan))
+        let files = library.item(scan: scan)?.files ?? ScanFiles(scan: scan, folder: ScanFiles.defaultFolder(for: scan))
+        preparingFiles = files
         prepareTask = Task {
-            let work = Task.detached(priority: .userInitiated) {
-                try await files.prepare { f, what in
-                    Task { @MainActor in
-                        if self.preparing != nil { self.preparing = (f, what) }
-                    }
-                }
-            }
-            do {
-                _ = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-                preparing = nil
-                prepareTask = nil
+            let result = await library.prepare(files).result
+            preparingFiles = nil
+            prepareTask = nil
+            switch result {
+            case .success:
                 NSDocumentController.shared.noteNewRecentDocumentURL(scan)
-                open(files.plan)
-            } catch {
-                preparing = nil
-                prepareTask = nil
+                openedScan = scan
+                loadPlan(files.plan)
+            case .failure(let error) where error is CancellationError:
+                break
+            case .failure(let error):
                 log.error("analysis failed: \(error.localizedDescription, privacy: .public)")
-                if !(error is CancellationError) { self.error = error.localizedDescription }
+                self.error = error.localizedDescription
             }
         }
     }
 
-    func cancelPrepare() { prepareTask?.cancel() }
+    /// The scan the open film came from (nil when a plan was opened directly).
+    private(set) var openedScan: URL?
+
+    /// The film shown or being opened (for the films list selection).
+    var currentScan: URL? { preparingFiles?.scan ?? openedScan }
+
+    func cancelPrepare() {
+        if let f = preparingFiles { library.cancelAnalysis(f) }
+    }
+
 
     /// Rebuilds the plan from the kept analysis after a recipe change (debounced, in the
     /// background) and switches to it when anything differs: scenes, flags, steadiness,
@@ -147,6 +168,7 @@ final class FilmModel {
                     return
                 }
                 planVersion += 1
+                refreshLibrary()
                 if scenesChanged {
                     thumbnails = [:]
                     refreshThumbnails(Array(p.scenes.indices), delay: .zero)
@@ -159,6 +181,12 @@ final class FilmModel {
                 log.error("replan failed: \(e.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Keeps the film's line in the library (flags, exported or changed) up to date.
+    func refreshLibrary() {
+        guard let scan = openedScan ?? film.map({ URL(fileURLWithPath: $0.plan.source) }), let it = library.item(scan: scan) else { return }
+        library.refresh(it.files)
     }
 
     // MARK: frames
@@ -400,6 +428,7 @@ final class FilmModel {
 
     func saveNow() {
         guard let film else { return }
+        defer { refreshLibrary() }
         do {
             try recipe.save(film.files.recipe)
         } catch {

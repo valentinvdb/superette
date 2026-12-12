@@ -56,6 +56,16 @@ public struct FilmAnalysis: Sendable {
         try d.write(to: url, options: .atomic)
     }
 
+    /// Only the header (cheap): which scan the analysis was made from, and its size.
+    public static func header(_ url: URL) -> Header? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        guard let first = try? h.read(upToCount: 16), first.count == 16, first.prefix(8) == magic else { return nil }
+        let len = Int(first.subdata(in: 8 ..< 16).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }.littleEndian)
+        guard len < 64 << 20, let json = try? h.read(upToCount: len), json.count == len else { return nil }
+        return try? JSONDecoder().decode(Header.self, from: json)
+    }
+
     public static func load(_ url: URL) throws -> FilmAnalysis {
         let d = try Data(contentsOf: url, options: .mappedIfSafe)
         guard d.count > 16, d.prefix(8) == magic else { throw EngineError("\(url.lastPathComponent): not a Superette analysis") }
@@ -400,6 +410,15 @@ public struct ScanFiles: Sendable {
     public var analysis: URL { folder.appendingPathComponent("\(name).analysis") }
     public var plan: URL { folder.appendingPathComponent("\(name).plan.json") }
     public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
+
+    /// The exported film, as the Python tool names it: `<name>_18fps.mp4`.
+    public func output(fps: Double) -> URL { FilmFiles(plan: plan).output(fps: fps) }
+
+    /// The analysis next to the plan is up to date with the scan.
+    public var isAnalysed: Bool {
+        guard let h = FilmAnalysis.header(analysis), let key = try? FilmAnalysis.Key(scan: scan) else { return false }
+        return h.version == FilmAnalysis.version && h.key == key && FileManager.default.fileExists(atPath: plan.path)
+    }
 
     /// The analysis (cached; redone when the scan changed) and a fresh plan
     /// with the current recipe, written to `plan`. progress: (0...1, what is happening).

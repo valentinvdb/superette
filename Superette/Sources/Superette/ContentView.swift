@@ -8,21 +8,27 @@ struct ContentView: View {
     @State private var importing = false
 
     var body: some View {
-        Group {
+        NavigationSplitView {
+            FilmsList(model: model)
+                .navigationSplitViewColumnWidth(min: 210, ideal: 250)
+        } content: {
             if model.film != nil {
-                NavigationSplitView {
-                    SceneList(model: model)
-                        .navigationSplitViewColumnWidth(min: 220, ideal: 270)
-                } detail: {
-                    VStack(spacing: 0) {
-                        ViewerView(model: model)
-                            .frame(minWidth: 400, minHeight: 300)
-                        Transport(model: model)
-                    }
-                    .inspector(isPresented: $showInspector) {
-                        Inspector(model: model)
-                            .inspectorColumnWidth(min: 250, ideal: 280)
-                    }
+                SceneList(model: model)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 270)
+            } else {
+                Text(model.library.root == nil ? "" : "Choose a film").foregroundStyle(.secondary)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 270)
+            }
+        } detail: {
+            if model.film != nil, model.preparing == nil {
+                VStack(spacing: 0) {
+                    ViewerView(model: model)
+                        .frame(minWidth: 400, minHeight: 300)
+                    Transport(model: model)
+                }
+                .inspector(isPresented: $showInspector) {
+                    Inspector(model: model)
+                        .inspectorColumnWidth(min: 250, ideal: 280)
                 }
             } else {
                 EmptyState(model: model, importing: $importing)
@@ -38,6 +44,7 @@ struct ContentView: View {
                 Button("Export…", systemImage: "square.and.arrow.up") { exportPanel(model) }
                     .disabled(model.film == nil || model.isExporting)
                 Button("Inspector", systemImage: "sidebar.right") { showInspector.toggle() }
+                    .disabled(model.film == nil)
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .json]) { result in

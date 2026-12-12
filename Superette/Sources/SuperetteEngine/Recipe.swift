@@ -117,7 +117,8 @@ public struct Recipe: Codable, Sendable, Equatable {
     }
 
     /// Writes atomically; removes the file when nothing is left in it.
-    public func save(_ url: URL) throws {
+    /// Without empty entries and neutral values.
+    func normalized() -> Recipe {
         var r = self
         r.look = r.look.map { $0.normalized() }.flatMap { $0.isEmpty ? nil : $0 }
         r.scenes = r.scenes?.compactMapValues { let o = $0.normalized(); return o.isEmpty ? nil : o }
@@ -125,6 +126,13 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.dismiss?.isEmpty == true { r.dismiss = nil }
         if r.keep?.isEmpty == true { r.keep = nil }
         if r.remove?.isEmpty == true { r.remove = nil }
+        return r
+    }
+
+    public func save(_ url: URL) throws {
+        let r = normalized()
+        // unchanged: leave the file (and its date, which tells whether a film changed since export) alone
+        if let old = try? Recipe.load(url), old.normalized() == r, FileManager.default.fileExists(atPath: url.path) { return }
         if r == Recipe() {
             try? FileManager.default.removeItem(at: url)
             return

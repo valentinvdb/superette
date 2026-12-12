@@ -4,7 +4,8 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = FilmModel()
+    let library = Library()
+    lazy var model = FilmModel(library: library)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // also when started with `swift run` (not from an .app bundle)
@@ -49,6 +50,8 @@ struct SuperetteApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { openPanel() }.keyboardShortcut("o")
+                Button("Choose Scans Folder…") { chooseLibraryFolder(model.library) }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Look for New Scans") { model.library.rescan() }.disabled(model.library.root == nil)
             }
             CommandGroup(after: .saveItem) {
                 Button("Export…") { exportPanel(model) }
