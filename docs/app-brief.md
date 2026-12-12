@@ -5,8 +5,8 @@ A one-page summary of a planned native macOS app for restoring a family Super 8 
 ## Context
 
 - **Archive:** about 90 Super 8 films (1984–1992), each 1–7 minutes, scanned frame by frame to MP4 (1728×1296, saved at 20 fps; some already retimed to 18 fps). No sound.
-- **Old workflow:** retime with ffmpeg, then grade every film by hand in DaVinci Resolve with curves and scopes. Good results, but far too slow for 90 films. The owner wants to stop using Resolve.
-- **Now:** a Python command-line tool in this repository does the whole job automatically and serves as the reference implementation. It has processed 11 films; its colour was tuned against 4 films hand-graded in Resolve.
+- **Old workflow:** retime with ffmpeg, then grade every film by hand in a professional grading application with curves and scopes. Good results, but far too slow for 90 films.
+- **Now:** a Python command-line tool in this repository does the whole job automatically and serves as the reference implementation. It has processed 11 films; its colour was tuned against 4 films graded by hand.
 
 ## What the automatic pipeline already does (proven in Python)
 
@@ -17,7 +17,7 @@ A one-page summary of a planned native macOS app for restoring a family Super 8 
 | Camera shake | optical flow + RANSAC per frame, then a smoothed camera path under a corridor constraint (≤3% zoom) | handheld shake removed, pans kept |
 | Framing | stabilize first, fill the moving edges from aligned neighbouring frames, then a small final trim | ~95% of the scanned picture kept, sprocket side included |
 | Scene cuts | adaptive threshold on colour differences between frames | 5–34 scenes per film |
-| Colour, per scene | levels; balance curves for shadows, mid-tones and highlights from the most neutral pixels; extra correction for blue casts (outdoor footage) that keeps truly blue things blue; slight warmth; automatic contrast; soft highlight roll-off; deflicker | close to the hand grades in Resolve, judged on side-by-side strips |
+| Colour, per scene | levels; balance curves for shadows, mid-tones and highlights from the most neutral pixels; extra correction for blue casts (outdoor footage) that keeps truly blue things blue; slight warmth; automatic contrast; soft highlight roll-off; deflicker | close to the hand grades, judged on side-by-side strips |
 | Export | H.265, high quality | ~2.2 GB for the 11 films; ~5 fps processing in Python |
 
 Grain handling is being tested: removing only the colour speckle looks good; strong grain removal looks too smooth; there is little visible dust to remove.

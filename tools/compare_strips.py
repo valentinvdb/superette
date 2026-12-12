@@ -1,4 +1,4 @@
-"""Per-scene strips: raw | ours | manual (Resolve), matched by time."""
+"""Per-scene strips: raw | ours | hand-graded, matched by time."""
 import json, subprocess, sys, numpy as np, cv2
 from pathlib import Path
 from super8 import cli
@@ -41,7 +41,7 @@ for k, (i, j) in enumerate(zip(picks, mid)):
     ours = next(cli.process_frames(raw, an, plan, args, i, i))[1]
     r = label(fit(rawf[i]), f"raw  scene {k+1}  frame {i}  {traw[i]:.1f}s")
     o = label(fit(ours), "ours")
-    m = label(fit(manf[j]), "Resolve") if j in manf else np.zeros_like(o)
+    m = label(fit(manf[j]), "hand-graded") if j in manf else np.zeros_like(o)
     rows.append(np.hstack([r, o, m]))
 w = max(r.shape[1] for r in rows)
 rows = [np.pad(r, ((0, 4), (0, w - r.shape[1]), (0, 0))) for r in rows]

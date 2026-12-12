@@ -39,7 +39,7 @@ np.save(f"{S}/fit_best.npy", r.x)
 cols = ["L5", "L25", "L50", "L75", "L95", "a", "b", "a_sh", "b_sh", "a_hi", "b_hi", "chroma"]
 for name, v in [("default", v0), ("fitted", r.x)]:
     e = per_scene(v) / WT
-    print(name, "mean diff (ours - Resolve):", " ".join(f"{c}={x:+.1f}" for c, x in zip(cols, e.mean(0))))
+    print(name, "mean diff (ours - hand-graded):", " ".join(f"{c}={x:+.1f}" for c, x in zip(cols, e.mean(0))))
     for film in sorted(set(x[0] for x in data)):
         m = np.array([x[0] == film for x in data])
         print(f"   {film[:24]:24s}", " ".join(f"{c}={x:+.1f}" for c, x in zip(cols, e[m].mean(0)) if c in ("L50", "L95", "b", "a", "chroma")))
