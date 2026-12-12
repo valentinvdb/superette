@@ -1,0 +1,103 @@
+# Superette
+
+Restores Super 8 home movies. *Superette*: a small Super 8 (and, in French, the corner shop). This repository holds the Python tool (command `super8`) and the spec of the native macOS app.
+
+**Status:** the Python command-line tool works today and has restored a first batch of family films. A native macOS app is planned ([spec](docs/macos-app-spec.md)); the Python tool stays as its reference implementation.
+
+Cleans up Super 8 scans (e.g. 20 fps MP4s from a frame-by-frame scanner):
+
+- **Frame rate**: each scanned frame becomes one output frame, played at `--fps` (default 18), the same as the old `ffmpeg -itsscale` script. Optionally convert to a standard rate with `--out-fps 25 --fps-mode dup|blend|interp`.
+- **Crop**: finds the sprocket hole, the frame lines and the scanner's dark border. By default it keeps all picture, including the area around the sprocket hole (`--exclude-sprocket` crops that side away).
+- **Film jitter**: tracks the sprocket hole on every frame (sub-pixel, both axes) and cuts the crop relative to it, so the film's frame-to-frame jitter in the scanner disappears.
+- **Camera shake**: measures camera motion between frames and, per scene, computes the steadiest camera path (still shots stay still, pans become even) that never strays more than about 3% from the real one (`--max-zoom`).
+- **Stabilize first, then crop**: frames are stabilized with the whole picture area, no zoom. Edge strips a shifted frame leaves open are filled from neighbouring frames of the same scene (fine-aligned and brightness-matched). Then a thin final crop is taken per side, just deep enough for 98% of frames (`--trim-pct`). This keeps about 94-95% of the picture; the old zoom approach (`--edges zoom`) kept about 89%.
+- **Per-scene colour**: detects cuts. For each scene it sets levels, removes colour casts with per-channel curves that balance the neutral pixels of the shadows, mid-tones and highlights separately (so blue shadows with yellow highlights are fixed too), and removes blue casts of daylight scenes more firmly (faded or mismatched film; truly blue things like pool water or sky are left alone). It then evens out exposure, adds an automatic contrast S-curve (stronger on flat, faded scenes) and a slightly warm, soft-shouldered look. The defaults were tuned against four films graded by hand in DaVinci Resolve (`tools/fit_color.py`). Exposure flicker within a scene is evened out too.
+- **Output**: H.265 by default (~70 MB per minute, plays in QuickTime/Photos/iPhone).
+
+## Install
+
+Needs macOS or Linux with [uv](https://docs.astral.sh/uv/) and ffmpeg (`brew install uv ffmpeg`). `uv run super8 ...` sets up everything else on first use.
+
+## Usage
+
+```bash
+uv run super8 raw/Movie0022.MP4            # one file
+uv run super8 raw/                         # every video in a folder
+uv run super8 raw/ --preview-only          # just analyse + preview sheet, no render
+```
+
+Output goes to `processed/`:
+
+- `<name>_18fps.mp4`: the result, encoded with the Rec.709 matrix and tagged as Rec.709 so every player shows the same colours (files rendered before 2026-12-12 use the BT.601 matrix and are tagged as such)
+- `<name>_preview.jpg`: one row per scene: the raw frame with the crop box | the result
+- `<name>.report.json`: crop, final trim, output size, jitter tracking, and for each scene: motion, correction and colour settings
+- `<name>.analysis.npz`: cached analysis, so re-rendering with other settings skips the analysis
+- `compare/`: raw | ours | hand-graded strips per scene (`tools/compare_strips.py <raw> <graded> <out.jpg>`)
+
+Folders are searched recursively, and scans already retimed to `<name>_18fps.mp4` give `<name>_18fps.mp4` again (not `_18fps_18fps`).
+
+**Batches are safe to stop and resume.** Films that already have an output file are skipped, so running the same command again continues where it stopped (`--force` renders them again, e.g. after changing settings). Each film is rendered to `<name>_18fps.partial.mp4` and only renamed once its frame count and duration check out, so a file with the final name is always complete. Ctrl-C, closing the terminal or `kill` remove the unfinished file; after a crash or power cut, a leftover `.partial.mp4` is simply overwritten by the next run. A film that fails (e.g. a damaged scan) is reported and the batch moves on; a summary at the end lists the failures.
+
+## Review flags and manual fixes
+
+Each run lists the scenes worth a look ("review suggested"), marks them in red on the preview sheet and stores them in the report (`flags`). They point at uncertain white balance, strong colour corrections, brightness changing within a scene, hard-to-measure or very strong camera shake, edges that often need filling, a hard-to-track sprocket hole, possible damaged or flash frames, burnt-out highlights and very dark scenes. Thresholds are set so that roughly one scene in six gets a flag. `--preview-only` refreshes flags and preview sheets for all films in about a minute and a half, without rendering.
+
+To fix a film, put a recipe next to its outputs, `processed/<name>.recipe.json` (`<name>` without `_18fps`). Everything is optional and relative to the automatic result (0 = automatic). Scenes are named by any frame number inside them: take the start frames from the review list or the report.
+
+```json
+{
+  "fps": 18,
+  "look": {"warmth": 0.2},
+  "stability": "normal",
+  "cuts": {"add": [1520], "remove": [3010]},
+  "scenes": {
+    "865":  {"warmth": 0.8, "tint": 0.2},
+    "1336": {"strength": 0.6, "exposure": 0.3, "stability": "light"}
+  },
+  "dismiss": {"406": ["damaged_frames"]},
+  "info": {"year": 1987, "place": "the seaside", "description": "summer holidays"}
+}
+```
+
+| key | |
+|---|---|
+| `fps` | speed the film was shot at (changes the output name, e.g. `_24fps.mp4`) |
+| `look` | colour settings for every scene of the film; scene settings add to it |
+| `stability` | shake removal for the whole film: `off`, `light`, `normal` (default), `strong` |
+| `cuts` | `add`: first frame of a new scene; `remove`: a frame within 5 frames of a cut to drop |
+| `scenes` | per scene: `warmth` (+ warmer), `tint` (+ magenta, - green), `exposure` (1 is about one stop), `contrast`, `saturation` (0.2 = 20% more), `strength` (0-1: how much of the automatic correction to keep), `stability` |
+| `dismiss` | flag codes to hide for a scene, after checking it |
+| `info` | year, place, description: copied to the report |
+
+A film whose recipe is newer than its output is rendered again on the next run; mistakes in the recipe (unknown keys, values out of range) are reported and that film is skipped.
+
+Useful knobs (`uv run super8 --help` for all of them):
+
+| option | default | |
+|---|---|---|
+| `--deshake` | 30 | camera-shake removal strength; 0 = off |
+| `--max-zoom` | 1.03 | how far shake removal may move the picture; 1.04 is a bit steadier on fast pans (keeps ~93%), 1.02 keeps ~96% but barely helps fast pans |
+| `--edges` | fill | `fill`: fill uncovered edges from neighbouring frames, then crop thinly; `zoom`: zoom in per scene instead |
+| `--gray` | 1.0 | colour-cast removal (0 = off) |
+| `--blue-fix` | 0.9 | extra removal of blue casts in daylight scenes (0 = off) |
+| `--warmth` | 0.02 | + warmer, - cooler |
+| `--wb` | 0.8 | per-channel levels (0 = same levels for all channels) |
+| `--exposure` | 0.3 | brightness normalisation between scenes |
+| `--saturation` | 1.05 | |
+| `--contrast` | 0.55 | automatic S-curve; 0 = off |
+| `--color-mode simple` | curves | the older single-gamma-per-channel colour |
+| `--no-color`, `--no-deflicker`, `--no-stabilize` | | turn steps off |
+| `--margin` | 0.01 | extra crop inside the detected borders |
+| `--aspect 4:3` | native | force an aspect ratio |
+| `--codec` | h265 | `h264` (most compatible, ~100 MB/min), `av1` (~30 MB/min, needs a recent player), `prores` (editing) |
+| `--force` | off | render films again even if their output already exists |
+| `--crf` | 20 for h265 | lower = better quality and bigger files |
+| `--denoise light/medium` | off | reduces grain; saves only ~5-12% |
+
+## Roadmap: native macOS app
+
+Goal: stop using DaVinci Resolve for these films, and handle the whole archive in one simple tool: automatic by default, with quick per-scene overrides (cuts, framing, stability, colour). The full spec is in [docs/macos-app-spec.md](docs/macos-app-spec.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

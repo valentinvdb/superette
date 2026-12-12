@@ -1,0 +1,22 @@
+[project]
+name = "super8"
+version = "0.1.0"
+description = "Restores Super 8 scans: retiming, jitter removal, stabilization, per-scene colour"
+license = "MIT"
+readme = "README.md"
+authors = [
+    { name = "valentinvdb", email = "69795894+valentinvdb@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
+    "scipy>=1.18.1",
+]
+
+[project.scripts]
+super8 = "super8:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"

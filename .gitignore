@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# macOS
+.DS_Store
+
+# Film scans, renders and hand-graded examples: large, private, regenerable
+raw/
+example_manual_process/
+processed/*
+# ...except recipes: manual decisions per film, worth keeping
+!processed/*.recipe.json
