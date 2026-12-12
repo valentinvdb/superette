@@ -1,15 +1,21 @@
 import AppKit
 import CoreVideo
 import Observation
+import OSLog
 import SuperetteEngine
 
 /// One open film: what is shown, the user's adjustments, playback and export.
+let log = Logger(subsystem: "io.github.valentinvdb.superette", category: "film")
+
 @MainActor @Observable
 final class FilmModel {
     private(set) var film: Film?
     private(set) var recipe = Recipe()
     var error: String?
     var loading = false
+    /// While a scan is being analysed: progress 0...1 and what is happening.
+    private(set) var preparing: (fraction: Double, what: String)?
+    @ObservationIgnored private var prepareTask: Task<Void, Never>?
 
     var frame = 0 {
         didSet { if !isPlaying, frame != oldValue { requestFrame() } }
@@ -47,7 +53,17 @@ final class FilmModel {
 
     // MARK: opening
 
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+
+    /// Opens a plan, or a scan: a scan is analysed first (about a minute; the
+    /// analysis is kept, so opening it again is quick) and gets a fresh plan
+    /// with its recipe, in a `processed` folder near the scan.
     func open(_ url: URL) {
+        log.info("open \(url.path, privacy: .public)")
+        if Self.videoExtensions.contains(url.pathExtension.lowercased()) {
+            prepare(scan: url)
+            return
+        }
         stop()
         loading = true
         error = nil
@@ -63,11 +79,44 @@ final class FilmModel {
                 refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
             } catch {
+                log.error("open failed: \(error.localizedDescription, privacy: .public)")
                 self.error = error.localizedDescription
             }
             loading = false
         }
     }
+
+    private func prepare(scan: URL) {
+        guard prepareTask == nil else { return }
+        stop()
+        saveNow()
+        error = nil
+        preparing = (0, "Opening the scan")
+        let files = ScanFiles(scan: scan, folder: ScanFiles.defaultFolder(for: scan))
+        prepareTask = Task {
+            let work = Task.detached(priority: .userInitiated) {
+                try await files.prepare { f, what in
+                    Task { @MainActor in
+                        if self.preparing != nil { self.preparing = (f, what) }
+                    }
+                }
+            }
+            do {
+                _ = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                preparing = nil
+                prepareTask = nil
+                NSDocumentController.shared.noteNewRecentDocumentURL(scan)
+                open(files.plan)
+            } catch {
+                preparing = nil
+                prepareTask = nil
+                log.error("analysis failed: \(error.localizedDescription, privacy: .public)")
+                if !(error is CancellationError) { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelPrepare() { prepareTask?.cancel() }
 
     // MARK: frames
 

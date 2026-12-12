@@ -16,10 +16,13 @@ superette-cli: the Superette engine without the app
 
   superette-cli thumbs PLAN [-o DIR]
       one thumbnail per scene (middle frame), as in the app's scene list
-  superette-cli analyse SCAN [-o FILE.json] [--geometry PASS1.json]
-      native analysis (so far: sprocket tracking and crop), written as JSON
+  superette-cli analyse SCAN [-o FILE.analysis]
+      native analysis of a scan (sprocket, crop, scenes, colour statistics, motion)
+  superette-cli plan SCAN [-o DIR] [--analysis FILE]
+      analysis (cached in DIR) and plan: writes DIR/<name>.plan.json, applying
+      DIR/<name>.recipe.json; DIR defaults to a "processed" folder near the scan
 
-PLAN is a <name>.plan.json written by `super8 --preview-only`; its
+PLAN is a <name>.plan.json (from `plan` or `super8 --preview-only`); its
 <name>.recipe.json is applied if present.
 """
 
@@ -100,37 +103,44 @@ let outArg = option(&args, "-o")
 let modeArg = option(&args, "--mode")
 let framesArg = option(&args, "--frames")
 let presetArg = option(&args, "--preset")
-let geometryArg = option(&args, "--geometry")
+let analysisArg = option(&args, "--analysis")
 
-if command == "analyse" {
+if command == "analyse" || command == "plan" {
+    let scan = planURL
     do {
-        let source = try await FrameSource(url: planURL)
-        let t0 = Date()
-        // --geometry FILE.json: reuse a pass-1 result (e.g. the Python one, to test pass 2 on its own)
-        let g = try geometryArg.map { try JSONDecoder().decode(GeometryResult.self, from: Data(contentsOf: URL(fileURLWithPath: $0))) }
-            ?? analyseGeometry(source, converter: try ScanConverter()) { done, total in
-                if done % 200 == 0 || done == total { print("  pass 1: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
+        if command == "analyse" {
+            let t0 = Date()
+            let an = try await FilmAnalysis.run(scan: scan) { f, what in
+                print(String(format: "  %3.0f%%  %@", f * 100, what), terminator: "\r"); fflush(stdout)
             }
-        let dt = Date().timeIntervalSince(t0)
-        print(String(format: "\n%d frames in %.1f s (%.0f fps)", g.centers.count, dt, Double(g.centers.count) / dt))
-        print("sprocket: \(g.sprocket.side) side, x \(g.sprocket.x0)-\(g.sprocket.x1), height \(g.sprocket.height)px")
-        print("tracked on \(Int(Double(g.valid.filter { $0 }.count) / Double(g.valid.count) * 100))% of frames; crop \(g.crop.w)x\(g.crop.h), borders \(g.crop.borderFound ? "found" : "NOT found")")
-        let t1 = Date()
-        let st = try analyseStatistics(source, converter: try ScanConverter(), geometry: g) { done, total in
-            if done % 200 == 0 || done == total { print("  pass 2: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
+            let dt = Date().timeIntervalSince(t0)
+            let g = an.header.geometry
+            print(String(format: "\n%d frames in %.1f s (%.0f fps)", an.frames, dt, Double(an.frames) / dt))
+            print("sprocket: \(g.sprocket.side) side, height \(g.sprocket.height)px; crop \(g.crop.w)x\(g.crop.h), borders \(g.crop.borderFound ? "found" : "NOT found")")
+            let out = URL(fileURLWithPath: outArg ?? ScanFiles(scan: scan, folder: URL(fileURLWithPath: ".")).name + ".analysis")
+            try an.save(out)
+            print("-> \(out.path)")
+        } else {
+            let folder = outArg.map { URL(fileURLWithPath: $0) } ?? ScanFiles.defaultFolder(for: scan)
+            let files = ScanFiles(scan: scan, folder: folder)
+            let t0 = Date()
+            let plan: FilmPlan
+            if let a = analysisArg {  // a given analysis (e.g. converted from the Python tool's), not the cache
+                let an = try FilmAnalysis.load(URL(fileURLWithPath: a))
+                plan = PlanBuilder.build(an, scan: scan, recipe: try Recipe.load(files.recipe))
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try writePlan(plan, to: files.plan)
+            } else {
+                plan = try await files.prepare { f, what in
+                    print(String(format: "  %3.0f%%  %@", f * 100, what), terminator: "\r"); fflush(stdout)
+                }
+            }
+            let flagged = plan.scenes.filter { !$0.flags.isEmpty }.count
+            print(String(format: "\n%d scenes (%d flagged for review), output %dx%d, trim %d/%d/%d/%d; %.1f s",
+                         plan.scenes.count, flagged, plan.outputWidth, plan.outputHeight,
+                         plan.trim.left, plan.trim.right, plan.trim.top, plan.trim.bottom, Date().timeIntervalSince(t0)))
+            print("-> \(files.plan.path)")
         }
-        let dt2 = Date().timeIntervalSince(t1)
-        let cuts = detectCuts(st.diff)
-        print(String(format: "\npass 2 (statistics, motion): %.1f s (%.0f fps); %d scenes", dt2, Double(st.diff.count) / dt2, cuts.count))
-        struct Out: Encodable { let geometry: GeometryResult; let diff: [Double]; let cuts: [Int]; let thumbSize: [Int]; let motion: [[Double]] }
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.sortedKeys]
-        let out = URL(fileURLWithPath: outArg ?? "analysis.json")
-        try enc.encode(Out(geometry: g, diff: st.diff, cuts: cuts, thumbSize: st.thumbSize, motion: st.motion)).write(to: out)
-        // bulky arrays as raw binary next to it: int32 (n, 3, 256) and uint8 (n, h, w, 3)
-        try st.hists.flatMap { $0.flatMap { $0 } }.withUnsafeBytes { Data($0) }.write(to: out.deletingPathExtension().appendingPathExtension("hists.bin"))
-        try Data(st.thumbs.flatMap { $0 }).write(to: out.deletingPathExtension().appendingPathExtension("thumbs.bin"))
-        print("-> \(out.path)")
     } catch {
         fail("\(error.localizedDescription)")
     }

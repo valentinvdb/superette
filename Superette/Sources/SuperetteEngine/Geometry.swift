@@ -421,6 +421,7 @@ public func analyseGeometry(_ source: FrameSource, converter: ScanConverter,
     var ys: [Double] = [], xs: [Double] = [], valid: [Bool] = []
     let reader = try source.reader(from: 0)
     while let (i, pb) = reader.next() {
+        if Task.isCancelled { throw CancellationError() }
         guard i == ys.count else { throw EngineError("frame \(ys.count) missing (got \(i))") }
         let img = try converter.convert(pb)
         let (cy, ex, q) = tracker.locate(img)

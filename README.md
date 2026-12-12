@@ -106,14 +106,13 @@ Useful knobs (`uv run super8 --help` for all of them):
 
 Goal: no more grading every film by hand in a video editor; handle the whole archive in one simple tool: automatic by default, with quick per-scene overrides (cuts, framing, stability, colour). The full spec is in [docs/macos-app-spec.md](docs/macos-app-spec.md).
 
-### Native app: first version (milestone 2)
+### Native app
 
-`Superette/` is a Swift package (macOS 15+, Apple silicon, no dependencies): the engine (`SuperetteEngine`), a command-line runner and the app. It doesn't analyse films yet: it reads the plan that the Python tool writes next to each report (`processed/<name>.plan.json`: per-frame warp, per-scene automatic colour, deflicker gains), decodes the scan with AVFoundation, renders on the GPU with Metal and exports with the hardware encoder.
+`Superette/` is a Swift package (macOS 15+, Apple silicon, no dependencies): the engine (`SuperetteEngine`), a command-line runner and the app. Open a scan (MP4 or MOV) and the app analyses it natively in about a minute (sprocket tracking, crop, scenes, colour statistics, camera motion), plans the automatic result (scene colour, deflicker, stabilization path, review flags, blank film) and opens it. The analysis is kept next to the plan, so opening the scan again takes a second. The files go to a `processed` folder next to the scan's folder (as the Python tool's), else to a `Superette` folder next to the scan: `<name>.analysis`, `<name>.plan.json` (per-frame warp, per-scene automatic colour, deflicker gains) and `<name>.recipe.json`. Playback decodes with AVFoundation, renders on the GPU with Metal and exports with the hardware encoder. A plan written by the Python tool (`super8 --preview-only`) opens too.
 
 ```bash
-uv run super8 raw/ --preview-only          # writes the plans (and reports, preview sheets)
 Superette/scripts/make-app.sh              # builds Superette/build/Superette.app
-open Superette/build/Superette.app         # then open a processed/<name>.plan.json
+open Superette/build/Superette.app         # then open a scan, or drop it on the window
 ```
 
 In the app: the scene list has a thumbnail per scene (updated as you adjust colour); blank film is left out of playback and export (its scenes are struck through; the inspector can keep them), play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
@@ -123,12 +122,12 @@ cd Superette
 swift run -c release superette-cli frame ../processed/NAME.plan.json 1500 -o frames   # PNG, to compare
 swift run -c release superette-cli export ../processed/NAME.plan.json                  # whole film
 swift test
-swift run -c release superette-cli analyse ../raw/NAME.mp4 -o NAME.analysis.json         # native analysis so far: crop, cuts, statistics
+swift run -c release superette-cli plan ../raw/NAME.mp4 -o ../processed               # analysis + plan, as the app does
 ```
 
-Native analysis (milestone 3) is under way. Ported so far: sprocket tracking and crop detection (`Geometry.swift`, ~250 fps), the per-frame statistics and scene cuts (`Statistics.swift`), and camera motion (`Motion.swift`: the same feature tracking, Lucas-Kanade flow and RANSAC fit as the Python tool, reimplemented without OpenCV). Statistics and motion run together at about 90 fps, so a whole film's analysis takes under a minute. On two reference films they give the same crop, the same scene cuts and the same colour statistics as Python (within half a level); the sprocket edge matches within 0.04 px and the vertical anchor within about 0.4 px. Camera motion agrees with Python's to a median of 0.01–0.15 px per frame, and stabilization plans made from either are equally smooth. The stabilization path, scene colour, deflicker and flags are next.
+The native analysis and planning (milestone 3) are ports of the Python tool: sprocket tracking and crop (`Geometry.swift`, ~250 fps), per-frame statistics and scene cuts (`Statistics.swift`), camera motion (`Motion.swift`: the same feature tracking, Lucas-Kanade flow and RANSAC fit, reimplemented without OpenCV; together with the statistics ~90 fps), and the plan (`PlanBuilder.swift`, `AutoColor.swift`, `Stabilize.swift`: scene colour curves, deflicker, the steadiest camera path within the zoom margin, edge trim, review flags, blank film; 0.3 s per film). Given the same analysis, the Swift planner writes the same plan as Python on all 14 analysed films (scenes, colour, gains, warps and flags identical to the stored precision). From the scan, the native analysis gives the same crop, scene cuts and colour statistics (within half a level); sprocket anchor within about 0.4 px and camera motion within a median of 0.01–0.15 px per frame. In fast, rotating shots, where motion is hard to measure, the two stabilization paths can differ by a few pixels; measured on the rendered frames, neither leaves more shake overall.
 
-Checked against the Python output: same frames, geometry within a fraction of a pixel, colour within one level on average; a whole film exports in about 20 s (~200 fps on an M2) instead of ~9 min. Not yet in the native app: edge fill (the trim hides most of it; a few frames show repeated edge pixels), changing cuts or stability, and recomputing deflicker after colour changes (it uses the automatic gains).
+Checked against the Python output: same frames, geometry within a fraction of a pixel, colour within one level on average; a whole film exports in about 20 s (~200 fps on an M2) instead of ~9 min. Not yet in the native app: edge fill (the trim hides most of it; a few frames show repeated edge pixels), changing cuts or stability in the app (the recipe's are applied when a scan is opened), and recomputing deflicker after colour changes (it uses the automatic gains).
 
 ## License
 

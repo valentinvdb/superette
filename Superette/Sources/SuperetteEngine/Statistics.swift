@@ -243,6 +243,7 @@ public func analyseStatistics(_ source: FrameSource, converter: ScanConverter, g
     }
 
     while let (i, pb) = reader.next() {
+        if Task.isCancelled { throw CancellationError() }
         guard i == diff.count + images.count else { throw EngineError("frame \(diff.count + images.count) missing (got \(i))") }
         images.append((i, try converter.convert(pb)))
         if images.count == batch { flush() }

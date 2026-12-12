@@ -40,7 +40,7 @@ struct ContentView: View {
                 Button("Inspector", systemImage: "sidebar.right") { showInspector.toggle() }
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .json]) { result in
             if case .success(let url) = result { model.open(url) }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -73,12 +73,18 @@ struct EmptyState: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if model.loading {
+            if let p = model.preparing {
+                Text("Analysing the scan").font(.title2)
+                ProgressView(value: p.fraction).frame(width: 320)
+                Text(p.what).foregroundStyle(.secondary)
+                Text("About a minute; this is only done once per scan.").font(.caption).foregroundStyle(.tertiary)
+                Button("Cancel") { model.cancelPrepare() }
+            } else if model.loading {
                 ProgressView("Opening…")
             } else {
                 Image(systemName: "film.stack").font(.system(size: 48)).foregroundStyle(.secondary)
                 Text("Open a film").font(.title2)
-                Text("Choose or drop a `<name>.plan.json` written by `super8 --preview-only`.")
+                Text("Choose or drop a scanned film (MP4 or MOV), or a `<name>.plan.json`.")
                     .foregroundStyle(.secondary)
                 Button("Open…") { importing = true }.keyboardShortcut("o")
             }

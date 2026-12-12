@@ -2,11 +2,27 @@ import AppKit
 import SuperetteEngine
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = FilmModel()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // also when started with `swift run` (not from an .app bundle)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        // `Superette path/to/<name>.plan.json` (or a scan) opens that film
+        if let arg = CommandLine.arguments.dropFirst().first(where: Self.canOpen) {
+            model.open(URL(fileURLWithPath: arg))
+        }
+    }
+
+    /// Files opened from the Finder or dropped on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let url = urls.first(where: { Self.canOpen($0.path) }) { model.open(url) }
+    }
+
+    static func canOpen(_ path: String) -> Bool {
+        path.hasSuffix(".plan.json") || FilmModel.videoExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -15,8 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct SuperetteApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @State private var model = FilmModel()
     @State private var keyMonitor: Any?
+    private var model: FilmModel { delegate.model }
 
     var body: some Scene {
         Window("Superette", id: "main") {
@@ -24,13 +40,12 @@ struct SuperetteApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .onAppear {
                     installKeyHandler()
-                    // `Superette path/to/<name>.plan.json` opens that film
-                    if let arg = CommandLine.arguments.dropFirst().first(where: { $0.hasSuffix(".plan.json") }) {
-                        model.open(URL(fileURLWithPath: arg))
-                    }
                 }
                 .onDisappear { model.saveNow() }
         }
+        // always open the window at launch, even if it was closed when the app last quit
+        .defaultLaunchBehavior(.presented)
+        .restorationBehavior(.disabled)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { openPanel() }.keyboardShortcut("o")
@@ -42,7 +57,7 @@ struct SuperetteApp: App {
             }
             CommandMenu("Playback") {
                 Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }  // Space: see installKeyHandler
-                Toggle("Loop Scene", isOn: $model.loopScene).keyboardShortcut("l", modifiers: [])
+                Toggle("Loop Scene", isOn: Bindable(model).loopScene).keyboardShortcut("l", modifiers: [])
                 Divider()
                 Button("Previous Frame") { model.step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("Next Frame") { model.step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
@@ -51,13 +66,13 @@ struct SuperetteApp: App {
                 Button("Next Flagged Scene") { model.nextFlagged() }.keyboardShortcut("n", modifiers: [])
             }
             CommandMenu("View") {
-                Picker("Show", selection: $model.mode) {
+                Picker("Show", selection: Bindable(model).mode) {
                     Text("Restored").tag(ViewMode.restored).keyboardShortcut("r", modifiers: [])
                     Text("Before (colour off)").tag(ViewMode.before).keyboardShortcut("b", modifiers: [])
                     Text("Original Scan").tag(ViewMode.original).keyboardShortcut("b", modifiers: [.shift])
                 }
                 .pickerStyle(.inline)
-                Toggle("100% Zoom", isOn: $model.zoom100).keyboardShortcut("z", modifiers: [])
+                Toggle("100% Zoom", isOn: Bindable(model).zoom100).keyboardShortcut("z", modifiers: [])
             }
         }
     }
@@ -80,8 +95,8 @@ struct SuperetteApp: App {
     @MainActor
     func openPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.message = "Choose a <name>.plan.json (written by super8 --preview-only)"
+        panel.allowedContentTypes = [.movie, .json]
+        panel.message = "Choose a scanned film, or a <name>.plan.json"
         if panel.runModal() == .OK, let url = panel.url { model.open(url) }
     }
 }
