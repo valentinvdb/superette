@@ -1,0 +1,247 @@
+import SuperetteEngine
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @Bindable var model: FilmModel
+    @State private var showInspector = true
+    @State private var importing = false
+
+    var body: some View {
+        Group {
+            if model.film != nil {
+                NavigationSplitView {
+                    SceneList(model: model)
+                        .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+                } detail: {
+                    VStack(spacing: 0) {
+                        ViewerView(model: model)
+                            .frame(minWidth: 400, minHeight: 300)
+                        Transport(model: model)
+                    }
+                    .inspector(isPresented: $showInspector) {
+                        Inspector(model: model)
+                            .inspectorColumnWidth(min: 250, ideal: 280)
+                    }
+                }
+            } else {
+                EmptyState(model: model, importing: $importing)
+            }
+        }
+        .navigationTitle(model.title)
+        .toolbar {
+            ToolbarItemGroup {
+                if let p = model.exportProgress {
+                    ProgressView(value: p).frame(width: 120)
+                    Button("Cancel", systemImage: "xmark.circle") { model.cancelExport() }
+                }
+                Button("Export…", systemImage: "square.and.arrow.up") { exportPanel(model) }
+                    .disabled(model.film == nil || model.isExporting)
+                Button("Inspector", systemImage: "sidebar.right") { showInspector.toggle() }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result { model.open(url) }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            _ = providers.first?.loadObject(ofClass: URL.self) { url, _ in
+                if let url { Task { @MainActor in model.open(url) } }
+            }
+            return true
+        }
+        .alert("Superette", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: {
+            Text(model.error ?? "")
+        }
+    }
+}
+
+@MainActor
+func exportPanel(_ model: FilmModel) {
+    guard let url = model.defaultExportURL() else { return }
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = url.lastPathComponent
+    panel.directoryURL = url.deletingLastPathComponent()
+    panel.allowedContentTypes = [.mpeg4Movie]
+    if panel.runModal() == .OK, let dest = panel.url { model.export(to: dest) }
+}
+
+struct EmptyState: View {
+    let model: FilmModel
+    @Binding var importing: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if model.loading {
+                ProgressView("Opening…")
+            } else {
+                Image(systemName: "film.stack").font(.system(size: 48)).foregroundStyle(.secondary)
+                Text("Open a film").font(.title2)
+                Text("Choose or drop a `<name>.plan.json` written by `super8 --preview-only`.")
+                    .foregroundStyle(.secondary)
+                Button("Open…") { importing = true }.keyboardShortcut("o")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - scenes
+
+struct SceneList: View {
+    let model: FilmModel
+
+    var body: some View {
+        let plan = model.plan!
+        List(selection: Binding(get: { model.scene }, set: { if let k = $0 { model.goToScene(k) } })) {
+            Section("\(plan.scenes.count) scenes · \(plan.scenes.filter { !$0.flags.isEmpty }.count) to review") {
+                ForEach(plan.scenes.indices, id: \.self) { k in
+                    HStack {
+                        Text("Scene \(k + 1)")
+                        Spacer()
+                        if model.isAdjusted(k) {
+                            Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted")
+                        }
+                        if !plan.scenes[k].flags.isEmpty {
+                            Image(systemName: "flag.fill").foregroundStyle(.orange)
+                                .help(plan.scenes[k].flags.map(\.text).joined(separator: "\n"))
+                        }
+                        Text(timecode(plan.scenes[k].start, fps: model.fps))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .tag(k)
+                }
+            }
+        }
+    }
+}
+
+func timecode(_ frame: Int, fps: Double) -> String {
+    let t = Double(frame) / fps
+    return String(format: "%d:%04.1f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60))
+}
+
+// MARK: - transport
+
+struct Transport: View {
+    @Bindable var model: FilmModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { model.togglePlay() } label: {
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").frame(width: 16)
+            }
+            .buttonStyle(.borderless)
+            .help("Play / pause (Space)")
+            Slider(value: Binding(get: { Double(model.frame) }, set: { model.stop(); model.frame = Int($0) }),
+                   in: 0 ... Double(max(model.frames - 1, 1)))
+            Text("\(timecode(model.frame, fps: model.fps))  ·  frame \(model.frame)")
+                .monospacedDigit().foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
+            Toggle("Loop scene", isOn: $model.loopScene).toggleStyle(.button).help("Loop the scene (L)")
+            Picker("View", selection: $model.mode) {
+                Text("Restored").tag(ViewMode.restored)
+                Text("Before").tag(ViewMode.before)
+                Text("Scan").tag(ViewMode.original)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 220)
+            .help("Before (B): colour corrections off. Scan (⇧B): the untouched scan.")
+            Toggle("100%", isOn: $model.zoom100).toggleStyle(.button).help("Pixel zoom (Z)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+// MARK: - inspector
+
+struct Inspector: View {
+    let model: FilmModel
+
+    var body: some View {
+        let k = model.scene
+        let plan = model.plan!
+        Form {
+            Section {
+                LabeledContent("Scene \(k + 1) of \(plan.scenes.count)") {
+                    Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit()
+                }
+                ForEach(plan.scenes[k].flags, id: \.code) { f in
+                    Label(f.text, systemImage: "flag.fill").foregroundStyle(.orange)
+                }
+            }
+            ColorSection(title: "Colour and light", overrides: model.sceneOverrides(), reset: "Reset scene") {
+                model.setScene($0)
+            }
+            Section("Speed") {
+                Picker("Shot at", selection: Binding(get: { model.fps }, set: { model.setFPS($0) })) {
+                    ForEach([16.0, 18, 24], id: \.self) { Text("\(Int($0)) fps").tag($0) }
+                    if ![16.0, 18, 24].contains(model.fps) { Text(String(format: "%g fps", model.fps)).tag(model.fps) }
+                }
+            }
+            ColorSection(title: "Film look (all scenes)", overrides: model.look, reset: "Reset look") {
+                model.setLook($0)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct ColorSection: View {
+    let title: String
+    let overrides: Overrides
+    let reset: String
+    let set: (Overrides) -> Void
+
+    var body: some View {
+        Section {
+            slider("Auto strength", \.strength, 0 ... 1, neutral: 1, format: { "\(Int(($0 * 100).rounded()))%" })
+            slider("Warmth", \.warmth, -2 ... 2, left: "cooler", right: "warmer")
+            slider("Tint", \.tint, -2 ... 2, left: "green", right: "magenta")
+            slider("Exposure", \.exposure, -2 ... 2, left: "darker", right: "brighter")
+            slider("Contrast", \.contrast, -1 ... 1, left: "less", right: "more")
+            slider("Saturation", \.saturation, -1 ... 1, left: "less", right: "more")
+        } header: {
+            HStack {
+                Text(title)
+                Spacer()
+                let adjusted = !overrides.normalized().isEmpty
+                Text(adjusted ? "Adjusted" : "Auto").foregroundStyle(adjusted ? .primary : .secondary)
+                if adjusted {
+                    Button(reset) { var o = Overrides(); o.stability = overrides.stability; set(o) }
+                        .buttonStyle(.link)
+                }
+            }
+        }
+    }
+
+    func slider(_ label: String, _ key: WritableKeyPath<Overrides, Double?>, _ range: ClosedRange<Double>,
+                neutral: Double = 0, left: String? = nil, right: String? = nil,
+                format: (Double) -> String = { String(format: "%+.2f", $0) }) -> some View {
+        let value = overrides[keyPath: key] ?? neutral
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(abs(value - neutral) < 1e-6 ? "Auto" : format(value))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { value }, set: { v in
+                var o = overrides
+                let snapped = abs(v - neutral) < (range.upperBound - range.lowerBound) * 0.01 ? neutral : v
+                o[keyPath: key] = (snapped * 100).rounded() / 100
+                set(o)
+            }), in: range) {
+                EmptyView()
+            } minimumValueLabel: {
+                Text(left ?? "").font(.caption2).foregroundStyle(.secondary)
+            } maximumValueLabel: {
+                Text(right ?? "").font(.caption2).foregroundStyle(.secondary)
+            }
+            .labelsHidden()
+        }
+    }
+}

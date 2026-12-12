@@ -276,7 +276,7 @@ The speed matters for interaction (scrubbing, instant adjustments), not for tota
 ## 10. Milestones
 
 1. **Freeze the reference (Python):** recipe schema, frame indexing, override semantics, flags, colour tagging; reference outputs for the 11 films. The archive can be finished with the CLI if needed. *Done 2026-12-12: `<name>.recipe.json` (speed, look, cuts, per-scene colour and stability, dismissed flags, info), review flags in reports and preview sheets, Rec.709 tagging, resumable batches. Still open: reference outputs and tests.*
-2. **Native vertical slice:** open one film, read the Python analysis, decode natively, apply framing and colour in a Metal viewer with live sliders, export with AVFoundation. Validates decoding, colour fidelity, GPU rendering, frame accuracy and latency early.
+2. **Native vertical slice:** open one film, read the Python analysis, decode natively, apply framing and colour in a Metal viewer with live sliders, export with AVFoundation. Validates decoding, colour fidelity, GPU rendering, frame accuracy and latency early. *Done 2026-12-12: `Superette/` Swift package; reads `<name>.plan.json`, frame-accurate AVFoundation decoding (matches FFmpeg's frame numbering, including edit lists that start mid-frame), one-pass Metal render, live colour sliders saved to the recipe, verified HEVC 10-bit export at ~200 fps. Open: edge fill, latency measurements.*
 3. **Port the analysis:** sprocket tracking, motion, cuts, path solver, colour, deflicker; benchmark the motion options. Fully native end to end.
 4. **Archive workflow:** library, flags and *Review suggested*, scene strip and contact sheet, inspector, keyboard review.
 5. **Reliable batch:** queue, relink, export verification, recipe tracking, resume.

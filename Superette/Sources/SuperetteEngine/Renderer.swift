@@ -1,0 +1,184 @@
+import CoreVideo
+import Metal
+import simd
+
+public enum ViewMode: String, CaseIterable, Sendable {
+    /// The result.
+    case restored
+    /// Same framing, stabilization and timing; colour corrections off.
+    case before
+    /// The untouched scan.
+    case original
+}
+
+struct ShaderParams {
+    var m0: SIMD4<Float>
+    var m1: SIMD4<Float>
+    var bounds: SIMD4<Float>
+    var offset: SIMD2<Float>
+    var gain: Float
+    var saturation: Float
+    var useColor: UInt32
+    var pad: (UInt32, UInt32, UInt32) = (0, 0, 0)
+}
+
+/// Renders finished frames of one film on the GPU. Colour per scene is set
+/// with `setColor`; everything else comes from the plan.
+public final class Renderer: @unchecked Sendable {
+    public let device: MTLDevice
+    public let queue: MTLCommandQueue
+    public let plan: FilmPlan
+    let library: MTLLibrary
+    let rgbPipeline: MTLComputePipelineState
+    let yuvPipeline: MTLComputePipelineState
+    let textureCache: CVMetalTextureCache
+    let lock = NSLock()
+    var luts: [MTLTexture]
+    var saturations: [Float]
+    let identityLUT: MTLTexture
+
+    public init(plan: FilmPlan, device: MTLDevice? = nil) throws {
+        guard let device = device ?? MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+            throw EngineError("no Metal device")
+        }
+        self.device = device
+        self.queue = queue
+        self.plan = plan
+        library = try device.makeLibrary(source: shaderSource, options: nil)
+        rgbPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "renderRGB")!)
+        yuvPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "renderYUV")!)
+        var cache: CVMetalTextureCache?
+        CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
+        guard let cache else { throw EngineError("can't create a Metal texture cache") }
+        textureCache = cache
+        identityLUT = try Self.makeLUT(device, SceneColor.identity)
+        luts = []
+        saturations = []
+        for _ in plan.scenes {
+            luts.append(identityLUT)
+            saturations.append(1)
+        }
+        for k in plan.scenes.indices { try setColor(scene: k, overrides: Overrides()) }
+    }
+
+    static func makeLUT(_ device: MTLDevice, _ lut: [[Double]]) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 256, height: 1, mipmapped: false)
+        d.usage = .shaderRead
+        d.storageMode = .shared
+        guard let t = device.makeTexture(descriptor: d) else { throw EngineError("can't create LUT texture") }
+        let data = SceneColor.texels(lut)
+        data.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, 256, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 256 * 16) }
+        return t
+    }
+
+    /// Effective overrides (film look + scene) for scene `k`.
+    public func setColor(scene k: Int, overrides o: Overrides) throws {
+        let lut = try Self.makeLUT(device, SceneColor.adjust(plan.scenes[k].autoLUT, o))
+        let sat = Float(plan.saturation * (1 + (o.saturation ?? 0)))
+        lock.withLock {
+            luts[k] = lut
+            saturations[k] = sat
+        }
+    }
+
+    public func outputSize(_ mode: ViewMode, scan: (Int, Int)) -> (Int, Int) {
+        mode == .original ? scan : (plan.outputWidth, plan.outputHeight)
+    }
+
+    func params(frame i: Int, mode: ViewMode, scan: (Int, Int)) -> (ShaderParams, MTLTexture) {
+        let i = min(max(i, 0), plan.frames - 1)
+        let k = plan.scene(of: i)
+        let (lut, sat) = lock.withLock { (luts[k], saturations[k]) }
+        if mode == .original {
+            let p = ShaderParams(m0: [1, 0, 0, 0], m1: [0, 1, 0, 0],
+                                 bounds: [0, 0, Float(scan.0 - 1), Float(scan.1 - 1)],
+                                 offset: [0, 0], gain: 1, saturation: 1, useColor: 0)
+            return (p, identityLUT)
+        }
+        // forward [A | b] maps scan -> picture; the shader needs picture -> scan
+        let m = plan.matrices[i]
+        let a = m[0], b = m[1], c = m[3], d = m[4], tx = m[2], ty = m[5]
+        let det = a * d - b * c
+        let ia = d / det, ib = -b / det, ic = -c / det, id = a / det
+        let itx = -(ia * tx + ib * ty), ity = -(ic * tx + id * ty)
+        // Python samples only the picture's sub-rectangle with replicated borders
+        let o = plan.origins[i], w = Double(plan.pictureSize[0]), h = Double(plan.pictureSize[1])
+        let x0 = max(floor(o[0]), 0), y0 = max(floor(o[1]), 0)
+        let x1 = min(ceil(o[0] + w), Double(scan.0)), y1 = min(ceil(o[1] + h), Double(scan.1))
+        let p = ShaderParams(
+            m0: [Float(ia), Float(ib), Float(itx), 0], m1: [Float(ic), Float(id), Float(ity), 0],
+            bounds: [Float(x0), Float(y0), Float(x1 - 1), Float(y1 - 1)],
+            offset: [Float(plan.trim.left), Float(plan.trim.top)],
+            gain: Float(plan.gains[i]), saturation: sat, useColor: mode == .restored ? 1 : 0)
+        return (p, lut)
+    }
+
+    func planeTexture(_ pb: CVPixelBuffer, plane: Int, format: MTLPixelFormat) throws -> CVMetalTexture {
+        var t: CVMetalTexture?
+        let w = CVPixelBufferGetWidthOfPlane(pb, plane), h = CVPixelBufferGetHeightOfPlane(pb, plane)
+        let r = CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, pb, nil, format, w, h, plane, &t)
+        guard r == kCVReturnSuccess, let t else { throw EngineError("can't map frame to Metal (\(r))") }
+        return t
+    }
+
+    func sourceTextures(_ pb: CVPixelBuffer) throws -> (CVMetalTexture, CVMetalTexture) {
+        (try planeTexture(pb, plane: 0, format: .r8Unorm), try planeTexture(pb, plane: 1, format: .rg8Unorm))
+    }
+
+    /// Frame `i` from the decoded scan `pb` into `target` (any float-writable texture of `outputSize`).
+    public func encodeRGB(_ cmd: MTLCommandBuffer, source pb: CVPixelBuffer, frame i: Int, mode: ViewMode, into target: MTLTexture) throws {
+        let (y, c) = try sourceTextures(pb)
+        var (p, lut) = params(frame: i, mode: mode, scan: (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)))
+        guard let enc = cmd.makeComputeCommandEncoder() else { throw EngineError("Metal encoder failed") }
+        enc.setComputePipelineState(rgbPipeline)
+        enc.setTexture(CVMetalTextureGetTexture(y), index: 0)
+        enc.setTexture(CVMetalTextureGetTexture(c), index: 1)
+        enc.setTexture(lut, index: 2)
+        enc.setTexture(target, index: 3)
+        enc.setBytes(&p, length: MemoryLayout<ShaderParams>.stride, index: 0)
+        enc.dispatchThreads(MTLSize(width: target.width, height: target.height, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        enc.endEncoding()
+        cmd.addCompletedHandler { _ in withExtendedLifetime((y, c)) {} }
+    }
+
+    /// Frame `i` into a 4:2:0 output pixel buffer (8-bit '420v' or 10-bit 'x420'), Rec.709 limited range.
+    public func encodeYUV(_ cmd: MTLCommandBuffer, source pb: CVPixelBuffer, frame i: Int, into out: CVPixelBuffer) throws {
+        let (y, c) = try sourceTextures(pb)
+        let tenBit = CVPixelBufferGetPixelFormatType(out) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        let oy = try planeTexture(out, plane: 0, format: tenBit ? .r16Unorm : .r8Unorm)
+        let oc = try planeTexture(out, plane: 1, format: tenBit ? .rg16Unorm : .rg8Unorm)
+        var (p, lut) = params(frame: i, mode: .restored, scan: (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)))
+        var scale: Float = tenBit ? 256 / 65535 : 1 / 255
+        guard let enc = cmd.makeComputeCommandEncoder(), let tc = CVMetalTextureGetTexture(oc) else {
+            throw EngineError("Metal encoder failed")
+        }
+        enc.setComputePipelineState(yuvPipeline)
+        enc.setTexture(CVMetalTextureGetTexture(y), index: 0)
+        enc.setTexture(CVMetalTextureGetTexture(c), index: 1)
+        enc.setTexture(lut, index: 2)
+        enc.setTexture(CVMetalTextureGetTexture(oy), index: 3)
+        enc.setTexture(tc, index: 4)
+        enc.setBytes(&p, length: MemoryLayout<ShaderParams>.stride, index: 0)
+        enc.setBytes(&scale, length: 4, index: 1)
+        enc.dispatchThreads(MTLSize(width: tc.width, height: tc.height, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        enc.endEncoding()
+        cmd.addCompletedHandler { _ in withExtendedLifetime((y, c, oy, oc)) {} }
+    }
+
+    // MARK: display (viewer)
+
+    var displayPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
+
+    public func displayPipeline(for format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+        if let p = displayPipelines[format] { return p }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "displayVertex")
+        d.fragmentFunction = library.makeFunction(name: "displayFragment")
+        d.colorAttachments[0].pixelFormat = format
+        let p = try device.makeRenderPipelineState(descriptor: d)
+        displayPipelines[format] = p
+        return p
+    }
+}

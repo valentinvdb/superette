@@ -1,0 +1,144 @@
+import Foundation
+
+/// The automatic result for one film, as written by the Python reference
+/// (`super8 --preview-only` writes `processed/<name>.plan.json`).
+///
+/// `matrices[i]` maps scan pixel coordinates to the stabilized picture
+/// (`pictureSize`, before the final trim). Only the picture rectangle at
+/// `origins[i]` is sampled; beyond it the edge pixels repeat.
+public struct FilmPlan: Codable, Sendable {
+    public struct Trim: Codable, Sendable {
+        public var left, right, top, bottom: Int
+    }
+
+    public struct Flag: Codable, Sendable, Hashable {
+        public var code: String
+        public var text: String
+    }
+
+    public struct Scene: Codable, Sendable {
+        public var start: Int
+        /// Automatic colour curves before any override: 3 x 256 values in
+        /// OpenCV order (B, G, R), indexed by the 8-bit input level.
+        public var autoLUT: [[Double]]
+        public var flags: [Flag]
+
+        enum CodingKeys: String, CodingKey {
+            case start, flags
+            case autoLUT = "auto_lut"
+        }
+    }
+
+    public var format: String
+    public var version: Int
+    public var source: String
+    public var scanSize: [Int]
+    public var sourceFrames: Int
+    public var fps: Double
+    public var frames: Int
+    public var pictureSize: [Int]
+    public var trim: Trim
+    public var outputSize: [Int]
+    public var saturation: Double
+    public var matrices: [[Double]]
+    public var origins: [[Double]]
+    public var gains: [Double]
+    public var scenes: [Scene]
+
+    enum CodingKeys: String, CodingKey {
+        case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes
+        case scanSize = "scan_size"
+        case sourceFrames = "source_frames"
+        case pictureSize = "picture_size"
+        case outputSize = "output_size"
+    }
+
+    public static func load(_ url: URL) throws -> FilmPlan {
+        let plan = try JSONDecoder().decode(FilmPlan.self, from: Data(contentsOf: url))
+        guard plan.format == "superette-plan", plan.version == 1 else {
+            throw EngineError("\(url.lastPathComponent): not a Superette plan (version 1)")
+        }
+        guard plan.matrices.count == plan.frames, plan.origins.count == plan.frames, plan.gains.count == plan.frames,
+              !plan.scenes.isEmpty, plan.scenes.allSatisfy({ $0.autoLUT.count == 3 && $0.autoLUT.allSatisfy { $0.count == 256 } })
+        else {
+            throw EngineError("\(url.lastPathComponent): inconsistent plan")
+        }
+        return plan
+    }
+
+    public var sourceURL: URL { URL(fileURLWithPath: source) }
+    public var outputWidth: Int { outputSize[0] }
+    public var outputHeight: Int { outputSize[1] }
+
+    /// Scene index of frame `i`.
+    public func scene(of i: Int) -> Int {
+        var lo = 0, hi = scenes.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if scenes[mid].start <= i { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
+    public func range(ofScene k: Int) -> Range<Int> {
+        scenes[k].start ..< (k + 1 < scenes.count ? scenes[k + 1].start : frames)
+    }
+}
+
+public struct EngineError: LocalizedError, CustomStringConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+    public var description: String { message }
+}
+
+/// A film's files next to each other in the output folder (as the Python tool
+/// writes them): `<name>.plan.json`, `<name>.recipe.json`, `<name>_18fps.mp4`.
+public struct FilmFiles: Sendable {
+    public let plan: URL
+    public init(plan: URL) { self.plan = plan }
+
+    public var name: String { String(plan.lastPathComponent.dropLast(".plan.json".count)) }
+    public var folder: URL { plan.deletingLastPathComponent() }
+    public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
+
+    public func output(fps: Double, in folder: URL? = nil) -> URL {
+        let f = fps == fps.rounded() ? String(Int(fps)) : String(fps)
+        return (folder ?? self.folder).appendingPathComponent("\(name)_\(f)fps.mp4")
+    }
+}
+
+/// Plan, recipe and renderer for one film, with the recipe's colour applied.
+public final class Film: @unchecked Sendable {
+    public let files: FilmFiles
+    public let plan: FilmPlan
+    public let source: FrameSource
+    public let renderer: Renderer
+    public private(set) var recipe: Recipe
+
+    public init(plan url: URL) async throws {
+        files = FilmFiles(plan: url)
+        plan = try FilmPlan.load(url)
+        recipe = try Recipe.load(files.recipe)
+        source = try await FrameSource(url: plan.sourceURL)
+        renderer = try Renderer(plan: plan)
+        try apply(recipe)
+    }
+
+    /// Film speed: the recipe's, else the plan's.
+    public var fps: Double { recipe.fps ?? plan.fps }
+
+    public func apply(_ r: Recipe) throws {
+        recipe = r
+        for k in plan.scenes.indices { try renderer.setColor(scene: k, overrides: r.effective(k, of: plan)) }
+    }
+
+    public func applyScene(_ k: Int) throws {
+        try renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan))
+    }
+
+    public func update(_ r: Recipe, scenes: [Int]? = nil) throws {
+        recipe = r
+        for k in scenes ?? Array(plan.scenes.indices) { try applyScene(k) }
+    }
+}

@@ -98,6 +98,27 @@ Useful knobs (`uv run super8 --help` for all of them):
 
 Goal: no more grading every film by hand in a video editor; handle the whole archive in one simple tool: automatic by default, with quick per-scene overrides (cuts, framing, stability, colour). The full spec is in [docs/macos-app-spec.md](docs/macos-app-spec.md).
 
+### Native app: first version (milestone 2)
+
+`Superette/` is a Swift package (macOS 15+, Apple silicon, no dependencies): the engine (`SuperetteEngine`), a command-line runner and the app. It doesn't analyse films yet: it reads the plan that the Python tool writes next to each report (`processed/<name>.plan.json`: per-frame warp, per-scene automatic colour, deflicker gains), decodes the scan with AVFoundation, renders on the GPU with Metal and exports with the hardware encoder.
+
+```bash
+uv run super8 raw/ --preview-only          # writes the plans (and reports, preview sheets)
+Superette/scripts/make-app.sh              # builds Superette/build/Superette.app
+open Superette/build/Superette.app         # then open a processed/<name>.plan.json
+```
+
+In the app: play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan), adjust colour per scene or for the whole film with live sliders, set the speed, and export (HEVC 10-bit, Rec.709, checked before it's renamed). Adjustments are saved to `processed/<name>.recipe.json` as you go, the same file the Python tool reads, so both render the same result.
+
+```bash
+cd Superette
+swift run -c release superette-cli frame ../processed/NAME.plan.json 1500 -o frames   # PNG, to compare
+swift run -c release superette-cli export ../processed/NAME.plan.json                  # whole film
+swift test
+```
+
+Checked against the Python output: same frames, geometry within a fraction of a pixel, colour within one level on average; a whole film exports in about 20 s (~200 fps on an M2) instead of ~9 min. Not yet in the native app: edge fill (the trim hides most of it; a few frames show repeated edge pixels), changing cuts or stability, and recomputing deflicker after colour changes (it uses the automatic gains).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

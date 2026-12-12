@@ -133,6 +133,7 @@ class Plan:
     settings: list[dict] | None = None  # manual overrides per scene (recipe)
     flags: list[list[dict]] | None = None  # review flags per scene
     notes: list[str] | None = None  # recipe entries that couldn't be applied
+    auto_luts: list[np.ndarray] | None = None  # automatic colour per scene, before recipe overrides
 
     def out_size(self, crop) -> tuple[int, int]:
         t = self.trim
@@ -174,7 +175,7 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
     notes += more
     ends = starts[1:] + [n]
     p = color_params(args)
-    luts, infos = [], []
+    luts, infos, auto_luts = [], [], []
     for (a, b), o in zip(zip(starts, ends), settings):
         # skip a couple of frames at each end: Super 8 shots often start with
         # an over-exposed flash frame
@@ -186,6 +187,8 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
             pixels = an["thumbs"][idx].reshape(-1, 3)
             fn = color.scene_curves if p.curves else color.scene_lut
             lut, info = fn(an["hists"][a2:b2].sum(axis=0), pixels, p)
+        auto_luts.append(lut)
+        if not args.no_color:
             if any(k != "stability" for k in o):
                 lut = color.adjust(lut, o)
         luts.append(lut)
@@ -213,7 +216,7 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
         trim["right"] += 1
     if (crop.h - trim["top"] - trim["bottom"]) % 2:
         trim["bottom"] += 1
-    plan = Plan(starts, luts, infos, gains, corr, zoom, trim, sats, settings, None, notes)
+    plan = Plan(starts, luts, infos, gains, corr, zoom, trim, sats, settings, None, notes, auto_luts)
     plan.flags = review_flags(an, plan, args, zooms, dismissed)
     return plan
 
@@ -481,6 +484,50 @@ def write_report(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None
     out.write_text(json.dumps(report, indent=2))
 
 
+def write_plan(info: VideoInfo, an: dict, plan: Plan, out: Path, args) -> None:
+    """Everything the Superette app needs to render the film without redoing the
+    analysis: per-frame warp, per-scene automatic colour, deflicker gains.
+
+    matrices[i] maps scan pixel coordinates to the stabilized picture (crop.w x
+    crop.h, before the final trim); pixels outside origins[i] + (crop.w, crop.h)
+    are never sampled (edge pixels repeat instead). Colour per scene:
+    out = clip(adjust(auto_lut, overrides)[c][v] * gain[i]), then saturation.
+    LUTs are in OpenCV channel order (B, G, R), values 0..1+ indexed by 8-bit
+    input; input RGB is the scan decoded as BT.601 limited range."""
+    n = an["frames"]
+    crop = an["crop"]
+    mats, origins = [], []
+    for i in range(n):
+        o = geometry.crop_box(crop, an["centers"][i], an["edges"][i])
+        mats.append([round(float(v), 6) for v in stabilize.matrix(o, crop.w, crop.h, plan.corr[i], plan.zoom[i]).ravel()])
+        origins.append([round(float(o[0]), 4), round(float(o[1]), 4)])
+    data = {
+        "format": "superette-plan",
+        "version": 1,
+        "source": str(info.path.resolve()),
+        "scan_size": [info.width, info.height],
+        "source_frames": info.frames,
+        "fps": args.fps,
+        "frames": n,
+        "picture_size": [crop.w, crop.h],
+        "trim": plan.trim,
+        "output_size": list(plan.out_size(crop)),
+        "saturation": 1.0 if args.no_color else args.saturation,
+        "matrices": mats,
+        "origins": origins,
+        "gains": [round(float(g), 5) for g in plan.gains],
+        "scenes": [
+            {
+                "start": a,
+                "auto_lut": [[round(float(v), 5) for v in ch] for ch in np.asarray(plan.auto_luts[k])],
+                "flags": plan.flags[k] if plan.flags else [],
+            }
+            for k, a in enumerate(plan.starts)
+        ],
+    }
+    out.write_text(json.dumps(data, separators=(",", ":")))
+
+
 # --------------------------------------------------------------------------- cli
 
 
@@ -596,6 +643,7 @@ def main(argv: list[str] | None = None) -> None:
             kept = ow * oh / (an["crop"].w * an["crop"].h) / float(np.mean([plan.zoom[a] for a in plan.starts])) ** 2
             print(f"  {len(plan.starts)} scenes; output {ow}x{oh} = {kept:.1%} of the picture (trim {plan.trim})")
             write_report(info, an, plan, stem.with_suffix(".report.json"), args)
+            write_plan(info, an, plan, stem.with_suffix(".plan.json"), args)
             flagged = [(k, a, f) for k, (a, f) in enumerate(zip(plan.starts, plan.flags)) if f]
             if flagged:
                 print(f"  review suggested for {len(flagged)} of {len(plan.starts)} scenes (also marked on the preview sheet):")

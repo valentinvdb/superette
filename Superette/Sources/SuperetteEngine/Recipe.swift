@@ -1,0 +1,163 @@
+import Foundation
+
+/// Manual adjustments for one scene or the whole film. A missing value means
+/// "automatic". Same keys and ranges as the Python `recipe.py`.
+public struct Overrides: Codable, Sendable, Equatable {
+    public var strength: Double?
+    public var warmth: Double?
+    public var tint: Double?
+    public var exposure: Double?
+    public var contrast: Double?
+    public var saturation: Double?
+    public var stability: String?
+
+    public init(strength: Double? = nil, warmth: Double? = nil, tint: Double? = nil, exposure: Double? = nil,
+                contrast: Double? = nil, saturation: Double? = nil, stability: String? = nil) {
+        self.strength = strength
+        self.warmth = warmth
+        self.tint = tint
+        self.exposure = exposure
+        self.contrast = contrast
+        self.saturation = saturation
+        self.stability = stability
+    }
+
+    public static let ranges: [WritableKeyPath<Overrides, Double?>: ClosedRange<Double>] = [
+        \.strength: 0 ... 1, \.warmth: -2 ... 2, \.tint: -2 ... 2,
+        \.exposure: -2 ... 2, \.contrast: -1 ... 1, \.saturation: -1 ... 1,
+    ]
+
+    public var isEmpty: Bool { self == Overrides() }
+
+    /// Drops values that equal the automatic result (strength 1, others 0).
+    public func normalized() -> Overrides {
+        var o = self
+        if let s = o.strength, abs(s - 1) < 1e-6 { o.strength = nil }
+        for k in [\Overrides.warmth, \.tint, \.exposure, \.contrast, \.saturation] {
+            if let v = o[keyPath: k], abs(v) < 1e-6 { o[keyPath: k] = nil }
+        }
+        return o
+    }
+
+    /// Film look plus a scene's own adjustments: values add up, except
+    /// strength and stability, which the scene replaces (as in Python).
+    public func merged(with scene: Overrides) -> Overrides {
+        var o = self
+        if let v = scene.strength { o.strength = v }
+        if let v = scene.stability { o.stability = v }
+        for k in [\Overrides.warmth, \.tint, \.exposure, \.contrast, \.saturation] {
+            if let v = scene[keyPath: k] { o[keyPath: k] = (o[keyPath: k] ?? 0) + v }
+        }
+        return o
+    }
+}
+
+/// Free-form JSON value, so recipe keys the app doesn't edit survive a save.
+public enum JSONValue: Codable, Sendable, Equatable {
+    case string(String), number(Double), bool(Bool), array([JSONValue]), object([String: JSONValue]), null
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try c.encode(v)
+        case .number(let v):
+            if v == v.rounded(), abs(v) < 1e15 { try c.encode(Int(v)) } else { try c.encode(v) }
+        case .bool(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+}
+
+/// `processed/<name>.recipe.json`: the user's decisions for one film. Scenes
+/// are referred to by any frame inside them, so overrides survive small cut
+/// moves. Shared with the Python reference, which renders the same result.
+public struct Recipe: Codable, Sendable, Equatable {
+    public struct Cuts: Codable, Sendable, Equatable {
+        public var add: [Int]?
+        public var remove: [Int]?
+    }
+
+    public var fps: Double?
+    public var look: Overrides?
+    public var stability: String?
+    public var cuts: Cuts?
+    public var scenes: [String: Overrides]?
+    public var dismiss: [String: [String]]?
+    public var info: [String: JSONValue]?
+
+    public init() {}
+
+    public static func load(_ url: URL) throws -> Recipe {
+        guard FileManager.default.fileExists(atPath: url.path) else { return Recipe() }
+        do {
+            return try JSONDecoder().decode(Recipe.self, from: Data(contentsOf: url))
+        } catch {
+            throw EngineError("\(url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    /// Writes atomically; removes the file when nothing is left in it.
+    public func save(_ url: URL) throws {
+        var r = self
+        r.look = r.look.map { $0.normalized() }.flatMap { $0.isEmpty ? nil : $0 }
+        r.scenes = r.scenes?.compactMapValues { let o = $0.normalized(); return o.isEmpty ? nil : o }
+        if r.scenes?.isEmpty == true { r.scenes = nil }
+        if r.dismiss?.isEmpty == true { r.dismiss = nil }
+        if r == Recipe() {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(r).write(to: url, options: .atomic)
+    }
+
+    /// Anchor frames of the recipe entries that fall into scene `k`.
+    public func anchors(inScene k: Int, of plan: FilmPlan) -> [String] {
+        let r = plan.range(ofScene: k)
+        return (scenes ?? [:]).keys.filter { Int($0).map(r.contains) ?? false }.sorted { Int($0)! < Int($1)! }
+    }
+
+    /// The scene's own overrides (several anchors in one scene add up, as in Python).
+    public func sceneOverrides(_ k: Int, of plan: FilmPlan) -> Overrides {
+        anchors(inScene: k, of: plan).reduce(Overrides()) { $0.merged(with: scenes![$1]!) }
+    }
+
+    /// Replaces scene `k`'s overrides, keeping its existing anchor frame if any
+    /// (otherwise the middle of the scene, the safest place if cuts move).
+    public mutating func setSceneOverrides(_ o: Overrides, scene k: Int, of plan: FilmPlan) {
+        let old = anchors(inScene: k, of: plan)
+        let r = plan.range(ofScene: k)
+        let key = old.first ?? String((r.lowerBound + r.upperBound) / 2)
+        var s = scenes ?? [:]
+        for a in old { s[a] = nil }
+        s[key] = o
+        scenes = s
+    }
+
+    /// Look + scene, as applied when rendering scene `k`.
+    public func effective(_ k: Int, of plan: FilmPlan) -> Overrides {
+        var base = look ?? Overrides()
+        if let s = stability { base.stability = s }
+        return base.merged(with: sceneOverrides(k, of: plan))
+    }
+
+    public func dismissed(inScene k: Int, of plan: FilmPlan) -> Set<String> {
+        let r = plan.range(ofScene: k)
+        var out = Set<String>()
+        for (f, codes) in dismiss ?? [:] where Int(f).map(r.contains) ?? false { out.formUnion(codes) }
+        return out
+    }
+}
