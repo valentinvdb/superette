@@ -16,7 +16,7 @@ superette-cli: the Superette engine without the app
 
   superette-cli thumbs PLAN [-o DIR]
       one thumbnail per scene (middle frame), as in the app's scene list
-  superette-cli analyse SCAN [-o FILE.json]
+  superette-cli analyse SCAN [-o FILE.json] [--geometry PASS1.json]
       native analysis (so far: sprocket tracking and crop), written as JSON
 
 PLAN is a <name>.plan.json written by `super8 --preview-only`; its
@@ -100,14 +100,17 @@ let outArg = option(&args, "-o")
 let modeArg = option(&args, "--mode")
 let framesArg = option(&args, "--frames")
 let presetArg = option(&args, "--preset")
+let geometryArg = option(&args, "--geometry")
 
 if command == "analyse" {
     do {
         let source = try await FrameSource(url: planURL)
         let t0 = Date()
-        let g = try analyseGeometry(source, converter: try ScanConverter()) { done, total in
-            if done % 200 == 0 || done == total { print("  pass 1: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
-        }
+        // --geometry FILE.json: reuse a pass-1 result (e.g. the Python one, to test pass 2 on its own)
+        let g = try geometryArg.map { try JSONDecoder().decode(GeometryResult.self, from: Data(contentsOf: URL(fileURLWithPath: $0))) }
+            ?? analyseGeometry(source, converter: try ScanConverter()) { done, total in
+                if done % 200 == 0 || done == total { print("  pass 1: \(done)/\(total)", terminator: "\r"); fflush(stdout) }
+            }
         let dt = Date().timeIntervalSince(t0)
         print(String(format: "\n%d frames in %.1f s (%.0f fps)", g.centers.count, dt, Double(g.centers.count) / dt))
         print("sprocket: \(g.sprocket.side) side, x \(g.sprocket.x0)-\(g.sprocket.x1), height \(g.sprocket.height)px")
@@ -118,12 +121,12 @@ if command == "analyse" {
         }
         let dt2 = Date().timeIntervalSince(t1)
         let cuts = detectCuts(st.diff)
-        print(String(format: "\npass 2 (statistics): %.1f s (%.0f fps); %d scenes", dt2, Double(st.diff.count) / dt2, cuts.count))
-        struct Out: Encodable { let geometry: GeometryResult; let diff: [Double]; let cuts: [Int]; let thumbSize: [Int] }
+        print(String(format: "\npass 2 (statistics, motion): %.1f s (%.0f fps); %d scenes", dt2, Double(st.diff.count) / dt2, cuts.count))
+        struct Out: Encodable { let geometry: GeometryResult; let diff: [Double]; let cuts: [Int]; let thumbSize: [Int]; let motion: [[Double]] }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let out = URL(fileURLWithPath: outArg ?? "analysis.json")
-        try enc.encode(Out(geometry: g, diff: st.diff, cuts: cuts, thumbSize: st.thumbSize)).write(to: out)
+        try enc.encode(Out(geometry: g, diff: st.diff, cuts: cuts, thumbSize: st.thumbSize, motion: st.motion)).write(to: out)
         // bulky arrays as raw binary next to it: int32 (n, 3, 256) and uint8 (n, h, w, 3)
         try st.hists.flatMap { $0.flatMap { $0 } }.withUnsafeBytes { Data($0) }.write(to: out.deletingPathExtension().appendingPathExtension("hists.bin"))
         try Data(st.thumbs.flatMap { $0 }).write(to: out.deletingPathExtension().appendingPathExtension("thumbs.bin"))

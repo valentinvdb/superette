@@ -177,29 +177,77 @@ public struct FrameStatistics: Codable, Sendable {
     public var hists: [[[Int32]]]  // per frame: B, G, R histograms
     public var thumbs: [[UInt8]]  // per frame: 64 px BGR thumbnail
     public var thumbSize: [Int]
+    /// per frame: camera motion since the previous frame (dx, dy, angle, quality); see MotionEstimator
+    public var motion: [[Double]]
 }
 
-/// Pass 2 of the analysis (without camera motion, still to be ported).
+/// Pass 2 of the analysis: statistics, cut scores and camera motion.
 public func analyseStatistics(_ source: FrameSource, converter: ScanConverter, geometry g: GeometryResult,
                               progress: (Int, Int) -> Void = { _, _ in }) throws -> FrameStatistics {
     var diff: [Double] = [], hists: [[[Int32]]] = [], thumbs: [[UInt8]] = []
     var prev: [Float]?
     var size = [0, 0]
+    var motion: [[Double]] = []
+    let est = MotionEstimator(width: g.crop.w, height: g.crop.h, sprocketSide: g.sprocket.side)
     let n = g.centers.count
     let reader = try source.reader(from: 0, to: n - 1)
-    while let (i, pb) = reader.next() {
-        guard i == diff.count else { throw EngineError("frame \(diff.count) missing (got \(i))") }
-        let img = try converter.convert(pb)
-        let small = shrinkCrop(img, crop: g.crop, centre: g.centers[i], edge: g.edges[i])
-        let t = diffThumb(small)
-        diff.append(prev.map { frameDiff($0, t) } ?? 0)
-        prev = t
-        hists.append(histograms(small))
-        let th = analysisThumb(small)
-        thumbs.append(th.bgr)
-        size = [th.width, th.height]
-        progress(i + 1, n)
+    // frames are decoded in order, then processed in parallel batches: every
+    // per-frame step and every frame pair's motion is independent of the others
+    let batch = 16
+    let correlators = (0 ..< batch).map { _ in PhaseCorrelator() }
+    var lastGray: (Gray, Gray)?
+    var images: [(Int, ScanImage)] = []
+
+    func flush() {
+        let k = images.count
+        guard k > 0 else { return }
+        var smalls = [SmallImage?](repeating: nil, count: k)
+        var lab = [[Float]?](repeating: nil, count: k)
+        var grays = [(Gray, Gray)?](repeating: nil, count: k)
+        smalls.withUnsafeMutableBufferPointer { sm in
+            lab.withUnsafeMutableBufferPointer { lb in
+                grays.withUnsafeMutableBufferPointer { gr in
+                    DispatchQueue.concurrentPerform(iterations: k) { j in
+                        let (i, img) = images[j]
+                        let small = shrinkCrop(img, crop: g.crop, centre: g.centers[i], edge: g.edges[i])
+                        sm[j] = small
+                        lb[j] = diffThumb(small)
+                        let q = MotionEstimator.reducedCrop(img, crop: g.crop, centre: g.centers[i], edge: g.edges[i])
+                        gr[j] = (q, pyrDown(q, round8: false))
+                    }
+                }
+            }
+        }
+        var moves = [(Double, Double, Double, Int)](repeating: (0, 0, 0, 0), count: k)
+        let previous = lastGray
+        moves.withUnsafeMutableBufferPointer { mv in
+            DispatchQueue.concurrentPerform(iterations: k) { j in
+                guard let before = j == 0 ? previous : grays[j - 1] else { return }  // first frame: no motion
+                mv[j] = est.estimate(previous: before, current: grays[j]!, phase: correlators[j])
+            }
+        }
+        for j in 0 ..< k {
+            let small = smalls[j]!
+            diff.append(prev.map { frameDiff($0, lab[j]!) } ?? 0)
+            prev = lab[j]
+            hists.append(histograms(small))
+            let th = analysisThumb(small)
+            thumbs.append(th.bgr)
+            size = [th.width, th.height]
+            let (dx, dy, a, q) = moves[j]
+            motion.append([dx, dy, a, Double(q)])
+        }
+        lastGray = grays[k - 1]
+        progress(images.last!.0 + 1, n)
+        images.removeAll(keepingCapacity: true)
     }
+
+    while let (i, pb) = reader.next() {
+        guard i == diff.count + images.count else { throw EngineError("frame \(diff.count + images.count) missing (got \(i))") }
+        images.append((i, try converter.convert(pb)))
+        if images.count == batch { flush() }
+    }
+    flush()
     if let e = reader.error { throw e }
-    return FrameStatistics(diff: diff, hists: hists, thumbs: thumbs, thumbSize: size)
+    return FrameStatistics(diff: diff, hists: hists, thumbs: thumbs, thumbSize: size, motion: motion)
 }
