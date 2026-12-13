@@ -83,6 +83,11 @@ struct SuperetteApp: App {
                     .disabled(!model.canSplit)
                 Button("Join with Previous Scene") { model.joinWithPrevious() }.keyboardShortcut("k", modifiers: [.shift])
                     .disabled(!model.canJoin())
+                Button(model.currentScene.map(model.isLeftOut) == true ? "Bring Back Scene" : "Leave Out Scene") {
+                    if let s = model.currentScene { model.toggleLeftOut([s]) }
+                }
+                .keyboardShortcut("x", modifiers: [])
+                .disabled(model.currentScene == nil)
             }
             CommandMenu("View") {
                 Picker("Show", selection: Bindable(model).mode) {

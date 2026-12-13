@@ -183,9 +183,11 @@ def make_plan(an: dict, args, rec: recipe.Recipe | None = None) -> Plan:
     blank = scenes.blank_runs(an["thumbs"])
     removed, more = recipe.removed_runs(blank, n, rec)
     notes += more
-    cuts = set(starts)
-    for a, b in removed:
-        cuts = {c for c in cuts if not a < c <= b} | {a} | ({b + 1} if b + 1 < n else set())
+    # each left-out piece is a scene of its own, even next to another one
+    pieces = [(a, b) for a, b in blank if not any(a <= f <= b for f in rec.keep)]
+    pieces += [(max(a, 0), min(b, n - 1)) for a, b in rec.remove if b >= 0 and a < n]
+    edges = {e for a, b in pieces for e in (a, b + 1) if e < n}
+    cuts = {c for c in starts if c in edges or not any(a < c <= b for a, b in removed)} | edges
     starts = sorted(cuts | {0})
     settings, dismissed, more = recipe.scene_settings(starts, n, rec)
     notes += more

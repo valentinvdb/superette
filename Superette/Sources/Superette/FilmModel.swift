@@ -525,9 +525,36 @@ final class FilmModel {
     }
 
     func setLeftOut(_ out: Bool, scene k: Int) {
-        guard let plan else { return }
-        recipe.setKeepBlank(!out, containing: plan.scenes[k].start, of: plan)
-        changed(scenes: [])
+        guard let openName, let plan, plan.scenes.indices.contains(k) else { return }
+        setLeftOut(out, scenes: [SceneID(film: openName, start: plan.scenes[k].start)])
+    }
+
+    /// The scene is blank film the analysis found.
+    func isBlank(_ s: SceneID) -> Bool {
+        guard let (r, _) = sceneRange(s), let f = organiser().films[s.film] else { return false }
+        return f.blankRuns.contains { $0.count == 2 && $0[0] <= r.lowerBound && $0[1] >= r.upperBound - 1 }
+    }
+
+    /// The scene is left out of its film (by hand, or as blank film).
+    func isLeftOut(_ s: SceneID) -> Bool { sceneInfo(s).removed }
+
+    /// Leaves scenes out of their films, or brings them back (blank film too), as one undo step.
+    func setLeftOut(_ out: Bool, scenes: [SceneID]) {
+        let old = organiser()
+        var changes: [String: Recipe] = [:]
+        for s in scenes {
+            guard let (range, rec) = sceneRange(s), let f = old.films[s.film] else { continue }
+            var r = changes[s.film] ?? rec
+            r.setLeftOut(out, frames: range, blankRuns: f.blankRuns, filmFrames: f.frames)
+            changes[s.film] = r
+        }
+        commit(changes.filter { $0.value.normalized() != old.films[$0.key]?.recipe.normalized() }, old: old)
+    }
+
+    /// Leaves the scenes out, or brings them all back when they are all left out already.
+    func toggleLeftOut(_ scenes: [SceneID]) {
+        guard !scenes.isEmpty else { return }
+        setLeftOut(!scenes.allSatisfy(isLeftOut), scenes: scenes)
     }
 
     func isAdjusted(_ k: Int) -> Bool {

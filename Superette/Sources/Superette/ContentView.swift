@@ -262,12 +262,13 @@ struct Inspector: View {
                 if model.hasDismissed() {
                     Button("Show dismissed flags again") { model.restoreFlags() }.buttonStyle(.link)
                 }
-                if model.isBlank(k) {
-                    Toggle(isOn: Binding(get: { model.isRemoved(k) }, set: { model.setLeftOut($0, scene: k) })) {
-                        Text("Leave out (blank film)")
+                Toggle(isOn: Binding(get: { model.isRemoved(k) }, set: { model.setLeftOut($0, scene: k) })) {
+                    Text("Leave out of the film")
+                    if model.isBlank(k) {
                         Text("Detected as blank film, e.g. where two reels were taped together.")
                     }
                 }
+                .help("Not played or exported; the scene stays in the list (X)")
                 HStack {
                     Button("Split Here") { model.splitScene() }.disabled(!model.canSplit)
                         .help("Start a new scene at the current frame (K)")

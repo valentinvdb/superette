@@ -43,6 +43,7 @@ struct SidebarTable: NSViewRepresentable {
     var drop: ([SceneID], String, SceneID?) -> Bool
     var rename: (String) -> Void = { _ in }
     var renameScene: (SceneID) -> Void = { _ in }
+    var leaveOut: ([SceneID]) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -70,6 +71,7 @@ struct SidebarTable: NSViewRepresentable {
         table.doubleAction = #selector(Coordinator.doubleClicked)
         table.isFilm = { [weak c = context.coordinator] row in c?.isFilm(row) ?? false }
         table.filmDoubleClicked = { [weak c = context.coordinator] row in c?.rename(row) }
+        table.deletePressed = { [weak c = context.coordinator] in c?.leaveOutSelection() }
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -175,6 +177,15 @@ struct SidebarTable: NSViewRepresentable {
         }
 
         /// Double-click on a film: rename it.
+        func leaveOutSelection() {
+            guard let table else { return }
+            let scenes = table.selectedRowIndexes.compactMap { i -> SceneID? in
+                guard rows.indices.contains(i), case .scene(let s, _, _) = rows[i] else { return nil }
+                return s
+            }
+            parent.leaveOut(scenes)
+        }
+
         func rename(_ row: Int) {
             guard rows.indices.contains(row), case .film(let name) = rows[row] else { return }
             parent.rename(name)
@@ -275,6 +286,16 @@ struct SidebarTable: NSViewRepresentable {
 final class SidebarTableView: NSTableView {
     var isFilm: (Int) -> Bool = { _ in false }
     var filmDoubleClicked: (Int) -> Void = { _ in }
+    var deletePressed: () -> Void = {}
+
+    override func keyDown(with e: NSEvent) {
+        // ⌫ leaves the selected scenes out (or brings them back)
+        if e.keyCode == 51 || e.keyCode == 117, e.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            deletePressed()
+        } else {
+            super.keyDown(with: e)
+        }
+    }
 
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)

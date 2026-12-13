@@ -115,8 +115,11 @@ struct FilmsList: View {
             var m: [MenuEntry] = []
             if scenes.count == 1 {
                 m.append(.action("Rename Scene…") { renameScene(s) })
-                m.append(.separator)
             }
+            let allOut = scenes.allSatisfy(model.isLeftOut)
+            let what = scenes.count > 1 ? "\(scenes.count) Scenes" : "Scene"
+            m.append(.action(allOut ? "Bring Back \(what)" : "Leave Out \(what)") { model.setLeftOut(!allOut, scenes: scenes) })
+            m.append(.separator)
             if let i = seq.firstIndex(of: s), scenes.count == 1 {
                 m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
                 m.append(.action("Move Down", enabled: i + 1 < seq.count) {
@@ -181,7 +184,8 @@ struct FilmsList: View {
                              menu: { row, sel in menu(for: row, selection: sel) },
                              drop: { scenes, film, before in drop(scenes, into: film, before: before) },
                              rename: { renameFilm($0) },
-                             renameScene: { renameScene($0) })
+                             renameScene: { renameScene($0) },
+                             leaveOut: { model.toggleLeftOut($0) })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
@@ -218,7 +222,7 @@ struct SceneRow: View {
                     .foregroundStyle(info.removed ? .secondary : .primary)
                 let notes = [name.isEmpty ? nil : "Scene \(number)",
                              scene.film != home ? "from \(scene.film)" : nil,
-                             scene.film == home && info.removed ? "blank film, left out" : nil].compactMap { $0 }
+                             info.removed ? (model.isBlank(scene) ? "blank film, left out" : "left out") : nil].compactMap { $0 }
                 if !notes.isEmpty {
                     Text(notes.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

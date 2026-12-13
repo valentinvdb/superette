@@ -223,13 +223,17 @@ public struct Recipe: Codable, Sendable, Equatable {
     /// Frames left out of the film (as Python's `recipe.removed_runs`): the
     /// automatic blank runs the recipe doesn't keep, plus its own removals.
     public func removedRuns(of plan: FilmPlan) -> [ClosedRange<Int>] {
+        removedRuns(blankRuns: plan.blankRuns ?? [], frames: plan.frames)
+    }
+
+    public func removedRuns(blankRuns: [[Int]], frames: Int) -> [ClosedRange<Int>] {
         let keep = keep ?? []
-        var runs = (plan.blankRuns ?? []).compactMap { r -> ClosedRange<Int>? in
+        var runs = blankRuns.compactMap { r -> ClosedRange<Int>? in
             guard r.count == 2, r[0] <= r[1] else { return nil }
             return keep.contains(where: { r[0] ... r[1] ~= $0 }) ? nil : r[0] ... r[1]
         }
-        for r in remove ?? [] where r.count == 2 && r[0] <= r[1] && r[1] >= 0 && r[0] < plan.frames {
-            runs.append(max(r[0], 0) ... min(r[1], plan.frames - 1))
+        for r in remove ?? [] where r.count == 2 && r[0] <= r[1] && r[1] >= 0 && r[0] < frames {
+            runs.append(max(r[0], 0) ... min(r[1], frames - 1))
         }
         var out: [ClosedRange<Int>] = []
         for r in runs.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -247,6 +251,31 @@ public struct Recipe: Codable, Sendable, Equatable {
         var k = [Bool](repeating: true, count: plan.frames)
         for r in removedRuns(of: plan) { for i in r where i < k.count { k[i] = false } }
         return k
+    }
+
+    /// Leaves a scene (frames `r`) out of the film, or brings it back. Bringing back
+    /// keeps automatic blank film and cuts the recipe's own removals around the scene;
+    /// leaving out forgets a kept blank run inside it and removes what is still shown.
+    public mutating func setLeftOut(_ out: Bool, frames r: Range<Int>, blankRuns: [[Int]], filmFrames: Int) {
+        guard !r.isEmpty else { return }
+        let first = r.lowerBound, last = r.upperBound - 1
+        let blank = blankRuns.filter { $0.count == 2 && $0[0] <= last && $0[1] >= first }
+        if out {
+            keep = (keep ?? []).filter { f in !blank.contains { r.contains(f) && $0[0] ... $0[1] ~= f } }
+            if !removedRuns(blankRuns: blankRuns, frames: filmFrames).contains(where: { $0.lowerBound <= first && $0.upperBound >= last }) {
+                remove = ((remove ?? []) + [[first, last]]).sorted { $0.first ?? 0 < $1.first ?? 0 }
+            }
+        } else {
+            remove = (remove ?? []).flatMap { p -> [[Int]] in
+                guard p.count == 2, p[0] <= last, p[1] >= first else { return [p] }
+                return (p[0] < first ? [[p[0], first - 1]] : []) + (p[1] > last ? [[last + 1, p[1]]] : [])
+            }
+            var k = keep ?? []
+            for run in blank where !k.contains(where: { run[0] ... run[1] ~= $0 }) { k.append(max(run[0], first)) }
+            keep = k.sorted()
+        }
+        if keep?.isEmpty == true { keep = nil }
+        if remove?.isEmpty == true { remove = nil }
     }
 
     /// Toggles keeping the automatic blank run that contains frame `f`.

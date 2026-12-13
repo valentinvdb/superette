@@ -267,11 +267,10 @@ public enum PlanBuilder {
             if let last = removed.last, r[0] <= last[1] + 1 { removed[removed.count - 1][1] = max(last[1], r[1]) } else { removed.append(r) }
         }
         cuts.insert(0)
-        for r in removed {
-            cuts = cuts.filter { !(r[0] < $0 && $0 <= r[1]) }
-            cuts.insert(r[0])
-            if r[1] + 1 < n { cuts.insert(r[1] + 1) }
-        }
+        // each left-out piece is a scene of its own, even next to another one
+        // (blank film beside a scene left out by hand: both keep their numbers and names)
+        let edges = Set(runs.flatMap { [$0[0], $0[1] + 1] }.filter { $0 < n })
+        cuts = cuts.filter { c in edges.contains(c) || !removed.contains { $0[0] < c && c <= $0[1] } }.union(edges)
         let starts = tidyCuts(cuts.sorted(), an, removed: removed, fixed: Set(rec.cuts?.add ?? []), minScene: s.minScene, sameShot: s.sameShot)
         let ends = Array(starts.dropFirst()) + [n]
         func sceneIndex(_ f: Int) -> Int { (starts.lastIndex { $0 <= f }) ?? 0 }

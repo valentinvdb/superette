@@ -38,6 +38,8 @@ public struct FilmOutline: Sendable {
     /// Scenes left out entirely (blank film), and scenes with their own adjustments.
     public var removed: Set<Int> = []
     public var adjusted: Set<Int> = []
+    /// Blank film the analysis found: inclusive [first, last] pairs.
+    public var blankRuns: [[Int]] = []
 
     public init(name: String, plan url: URL, plan: FilmPlan, recipe: Recipe) {
         self.name = name
@@ -51,6 +53,7 @@ public struct FilmOutline: Sendable {
             let gone = recipe.dismissed(inScene: k, of: plan)
             return plan.scenes[k].flags.contains { !gone.contains($0.code) }
         })
+        blankRuns = plan.blankRuns ?? []
         let runs = recipe.removedRuns(of: plan)
         removed = Set(plan.scenes.indices.filter { k in
             let r = plan.range(ofScene: k)
