@@ -2,8 +2,9 @@ import AVFoundation
 import CoreVideo
 
 /// Decodes a scan by frame index. Frames are numbered from 0 in presentation
-/// order, as in the Python reference (OpenCV): frame i is shown at
-/// start + i / fps. Pixels come out as 8-bit 4:2:0 YCbCr, untouched; the
+/// order, as in the Python reference (OpenCV): normally frame i is shown at
+/// start + i / fps; a file whose timestamps are off that grid (a damaged
+/// conversion) is read by each frame's own time from the file's sample table. Pixels come out as 8-bit 4:2:0 YCbCr, untouched; the
 /// renderer does the YCbCr to RGB conversion itself so it is explicit.
 public final class FrameSource: @unchecked Sendable {
     public let url: URL
@@ -19,6 +20,10 @@ public final class FrameSource: @unchecked Sendable {
     /// middle of a frame, AVFoundation shows that cut-off frame first and
     /// FFmpeg drops it; frame 0 is the first whole frame, as in FFmpeg.
     var phase = 0.0
+    /// Each shown frame's time after `start`, from the sample table, when the
+    /// frames are not on the regular grid (nil: they are).
+    var times: [CMTime]?
+    var lookup: [Int64: Int] = [:]
 
     public init(url: URL) async throws {
         self.url = url
@@ -30,16 +35,51 @@ public final class FrameSource: @unchecked Sendable {
             throw EngineError("\(url.lastPathComponent): no video track")
         }
         track = t
-        let (rate, range, size) = try await t.load(.nominalFrameRate, .timeRange, .naturalSize)
+        let (rate, range, size, segments) = try await t.load(.nominalFrameRate, .timeRange, .naturalSize, .segments)
         guard rate > 0 else { throw EngineError("\(url.lastPathComponent): unknown frame rate") }
-        fps = Double(rate)
         start = range.start
         timescale = max(range.duration.timescale, 600)
-        frameCount = Int((range.duration.seconds * fps).rounded())
         width = Int(size.width)
         height = Int(size.height)
-        phase = try firstWholeFrame()
+        let shown = Self.shownTimes(t, segments: segments, start: range.start)
+        guard shown.count >= 2 else {  // no sample table: the grid alone
+            fps = Double(rate)
+            frameCount = Int((range.duration.seconds * fps).rounded())
+            phase = try firstWholeFrame()
+            return
+        }
+        frameCount = shown.count
+        phase = shown[0].seconds
+        let gaps = zip(shown, shown.dropFirst()).map { $1.seconds - $0.seconds }.sorted()
+        let step = gaps[gaps.count / 2]
+        // the nominal rate is an average: a file with squashed frames reports a wrong one
+        let nominal = Double(rate)
+        fps = abs(1 / step - nominal) / nominal < 0.001 ? nominal : 1 / step
+        let regular = shown.indices.allSatisfy { abs(shown[$0].seconds - phase - Double($0) / fps) * fps < 0.25 }
+        if !regular {
+            times = shown
+            for (i, x) in shown.enumerated() { lookup[Self.key(x)] = i }
+        }
     }
+
+    /// Presentation times (after `start`) of the frames the edit list shows, in
+    /// order: frames that start before the edit (a cut-off first frame) are left out.
+    static func shownTimes(_ track: AVAssetTrack, segments: [AVAssetTrackSegment], start: CMTime) -> [CMTime] {
+        guard let c = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return [] }
+        var out: [CMTime] = []
+        repeat {
+            let m = c.presentationTimeStamp
+            for s in segments where !s.isEmpty {
+                let src = s.timeMapping.source
+                if CMTimeCompare(m, src.start) >= 0, CMTimeCompare(m, CMTimeRangeGetEnd(src)) < 0 {
+                    out.append(CMTimeSubtract(CMTimeMapTimeFromRangeToRange(m, fromRange: src, toRange: s.timeMapping.target), start))
+                }
+            }
+        } while c.stepInDecodeOrder(byCount: 1) == 1
+        return out.sorted { CMTimeCompare($0, $1) < 0 }
+    }
+
+    static func key(_ t: CMTime) -> Int64 { t.convertScale(1_000_000, method: .roundHalfAwayFromZero).value }
 
     private func firstWholeFrame() throws -> Double {
         let reader = try AVAssetReader(asset: asset)
@@ -61,14 +101,21 @@ public final class FrameSource: @unchecked Sendable {
     }
 
     public func time(of i: Int) -> CMTime {
-        CMTimeAdd(start, CMTime(value: CMTimeValue(((phase + Double(i) / fps) * Double(timescale)).rounded()), timescale: timescale))
+        if let times {
+            let k = min(max(i, 0), times.count - 1)
+            return CMTimeAdd(CMTimeAdd(start, times[k]), CMTime(seconds: Double(i - k) / fps, preferredTimescale: timescale))
+        }
+        return CMTimeAdd(start, CMTime(value: CMTimeValue(((phase + Double(i) / fps) * Double(timescale)).rounded()), timescale: timescale))
     }
 
     /// Frame index at time `t`; nil for a frame that is off the frame grid
     /// (a reader that starts mid-film first returns the previous frame,
     /// cut off at the start of the range: FFmpeg would not show it).
     public func index(of t: CMTime) -> Int? {
-        let x = (CMTimeSubtract(t, start).seconds - phase) * fps
+        if times != nil { return lookup[Self.key(CMTimeSubtract(t, start))] }
+        let since = CMTimeSubtract(t, start).seconds
+        guard since >= phase - 1e-4 else { return nil }  // the cut-off frame before frame 0
+        let x = (since - phase) * fps
         guard abs(x - x.rounded()) < 0.25, x > -0.5 else { return nil }
         return Int(x.rounded())
     }
