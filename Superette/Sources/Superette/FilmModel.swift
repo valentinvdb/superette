@@ -787,6 +787,30 @@ final class FilmModel {
         changed(scenes: [])
     }
 
+    /// The open scan's scene numbers of these scenes, when they can become one: next to each
+    /// other in the scan, in the same film, none left out or blank film.
+    func joinable(_ scenes: [SceneID]) -> [Int]? {
+        guard canReplan, scenes.count > 1, let plan, let openName, scenes.allSatisfy({ $0.film == openName }) else { return nil }
+        let ks = scenes.compactMap { s in plan.scenes.firstIndex { $0.start == s.start } }.sorted()
+        guard ks.count == scenes.count, ks.last! - ks.first! == ks.count - 1 else { return nil }
+        return ks.dropFirst().allSatisfy { canJoin($0) } ? ks : nil
+    }
+
+    /// Makes scenes next to each other in the scan one scene (one undo step).
+    func joinScenes(_ scenes: [SceneID]) {
+        guard let ks = joinable(scenes), let plan, let film, let auto = try? film.automaticCuts() else { return }
+        var c = recipe.cuts ?? Recipe.Cuts()
+        for k in ks.dropFirst() {
+            let s = plan.scenes[k].start
+            c.add = (c.add ?? []).filter { $0 != s }
+            if auto.contains(s) { c.remove = Array(Set((c.remove ?? []) + [s])).sorted() }
+        }
+        if c.add?.isEmpty == true { c.add = nil }
+        recipe.cuts = c.add == nil && c.remove == nil ? nil : c
+        lastEdit = .distantPast  // its own undo step
+        changed(scenes: [])
+    }
+
     // MARK: undo
 
     /// Recipes as they were before an edit, by film name (moving scenes touches several films).

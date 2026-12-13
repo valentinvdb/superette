@@ -92,6 +92,18 @@ struct FilmsList: View {
                 m.append(.action("Flag \(what) Again") { model.setChecked(false, scenes: scenes) })
             }
             m.append(.separator)
+            if scenes.count > 1 {
+                let ok = model.joinable(scenes) != nil
+                m.append(.action(ok ? "Join \(scenes.count) Scenes into One" : "Join Scenes (only scenes next to each other in the open scan)",
+                                 enabled: ok) { model.joinScenes(scenes) })
+            } else if s.film == model.openName, let plan = model.plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
+                m.append(.action("Join with Previous Scene", enabled: model.canJoin(k)) { model.joinWithPrevious(k) })
+                if k + 1 < plan.scenes.count {
+                    let next = SceneID(film: s.film, start: plan.scenes[k + 1].start)
+                    m.append(.action("Join with Next Scene", enabled: model.canJoin(k + 1)) { model.joinScenes([s, next]) })
+                }
+            }
+            m.append(.separator)
             if let i = seq.firstIndex(of: s), scenes.count == 1 {
                 m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
                 m.append(.action("Move Down", enabled: i + 1 < seq.count) {
