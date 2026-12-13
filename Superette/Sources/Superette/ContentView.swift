@@ -144,10 +144,8 @@ struct Transport: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            // the film's position, across the whole width
-            Slider(value: Binding(get: { Double(model.frame) }, set: { model.stop(); model.frame = Int($0) }),
-                   in: 0 ... Double(max(model.frames - 1, 1)))
-                .controlSize(.small)
+            // the scan's position, across the whole width, one segment per scene
+            ChapterBar(model: model)
             controls
         }
         .padding(.horizontal, 12)
@@ -180,17 +178,76 @@ struct Transport: View {
     }
 }
 
+/// The scan as a thick bar of scenes (in the scan's order), like chapters:
+/// played time filled, the scene numbers below. Click or drag to move.
+struct ChapterBar: View {
+    let model: FilmModel
+
+    var body: some View {
+        let n = max(model.frames, 1)
+        let starts = model.plan?.scenes.map(\.start) ?? [0]
+        let current = starts.lastIndex { $0 <= model.frame } ?? 0
+        GeometryReader { geo in
+            let w = geo.size.width
+            let x = { (f: Int) in CGFloat(f) / CGFloat(n) * w }
+            let played = x(model.frame + 1)
+            ZStack(alignment: .topLeading) {
+                ForEach(starts.indices, id: \.self) { k in
+                    let a = x(starts[k]), b = x(k + 1 < starts.count ? starts[k + 1] : n)
+                    let gap: CGFloat = starts.count > 1 ? 1 : 0
+                    let segW = max(b - a - 2 * gap, 1)
+                    let out = model.isRemoved(k)
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.primary.opacity(out ? 0.07 : 0.18))
+                        Rectangle().fill(Color.accentColor.opacity(out ? 0.35 : 1))
+                            .frame(width: min(max(played - a - gap, 0), segW))
+                    }
+                    .frame(width: segW, height: 8)
+                    .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                    .offset(x: a + gap)
+                    .help(model.plan.map { _ in sceneTip(k) } ?? "")
+                    if segW >= 14 || k == current {
+                        Text("\(k + 1)")
+                            .font(.system(size: 9, weight: k == current ? .bold : .regular)).monospacedDigit()
+                            .foregroundStyle(k == current ? Color.accentColor : .secondary)
+                            .fixedSize()
+                            .position(x: a + (b - a) / 2, y: 17)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                model.stop()
+                model.frame = min(max(Int(g.location.x / max(w, 1) * CGFloat(n)), 0), n - 1)
+            })
+        }
+        .frame(height: 22)
+    }
+
+    private func sceneTip(_ k: Int) -> String {
+        guard let plan = model.plan, let name = model.openName else { return "" }
+        let s = SceneID(film: name, start: plan.scenes[k].start)
+        let label = model.sceneName(s)
+        return label.isEmpty ? "Scene \(k + 1)" : "Scene \(k + 1): \(label)"
+    }
+}
+
 // MARK: - inspector
 
 struct Inspector: View {
     let model: FilmModel
+
+    func sceneTitle(_ k: Int, of plan: FilmPlan) -> String {
+        let name = model.openName.map { model.sceneName(SceneID(film: $0, start: plan.scenes[k].start)) } ?? ""
+        return "Scene \(k + 1) of \(plan.scenes.count)" + (name.isEmpty ? "" : ": \(name)")
+    }
 
     var body: some View {
         let k = model.scene
         let plan = model.plan!
         Form {
             Section {
-                LabeledContent("Scene \(k + 1) of \(plan.scenes.count)") {
+                LabeledContent(sceneTitle(k, of: plan)) {
                     Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit()
                 }
                 ForEach(model.flags(k), id: \.code) { f in
@@ -302,14 +359,14 @@ struct ContactSheet: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 320), spacing: 10)], spacing: 12) {
-                    ForEach(Array(seq.enumerated()), id: \.element) { n, s in
+                    ForEach(seq, id: \.self) { s in
                         let info = model.sceneInfo(s)
                         VStack(alignment: .leading, spacing: 4) {
                             SceneThumb(model: model, scene: s)
                                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.accentColor, lineWidth: s == model.currentScene ? 3 : 0))
                                 .opacity(info.removed ? 0.35 : 1)
                             HStack(spacing: 4) {
-                                Text("\(n + 1)").bold()
+                                Text(model.sceneLabel(s)).bold().lineLimit(1)
                                 Text(info.duration).monospacedDigit().foregroundStyle(.secondary)
                                 if s.film != film { Text("from \(s.film)").foregroundStyle(.secondary).lineLimit(1) }
                                 Spacer()

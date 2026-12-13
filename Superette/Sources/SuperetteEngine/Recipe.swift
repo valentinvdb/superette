@@ -109,8 +109,22 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var order: [SceneRef]?
     /// Scenes of this scan that belong to another film: anchor frame -> film name.
     public var give: [String: String]?
+    /// Scene names: a frame inside the scene -> its name.
+    public var names: [String: String]?
 
     public init() {}
+
+    /// The name of the scene covering `scene` ("" when it has none).
+    public func name(of scene: Range<Int>) -> String {
+        (names ?? [:]).filter { Int($0.key).map(scene.contains) ?? false }.min { $0.key < $1.key }?.value ?? ""
+    }
+
+    public mutating func setName(_ name: String, of scene: Range<Int>) {
+        var n = (names ?? [:]).filter { !(Int($0.key).map(scene.contains) ?? false) }
+        let v = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !v.isEmpty { n[String(scene.lowerBound)] = v }
+        names = n.isEmpty ? nil : n
+    }
 
     /// Film info kept in `info` (shared with the Python tool, which copies it into its report).
     public func infoText(_ key: String) -> String {
@@ -151,6 +165,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.remove?.isEmpty == true { r.remove = nil }
         if r.order?.isEmpty == true { r.order = nil }
         if r.give?.isEmpty == true { r.give = nil }
+        if r.names?.isEmpty == true { r.names = nil }
         return r
     }
 

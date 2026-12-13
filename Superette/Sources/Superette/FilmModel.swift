@@ -403,6 +403,38 @@ final class FilmModel {
 
     func sendHome(_ s: SceneID) { organise { $0.sendHome(s) } }
 
+    /// The scene's frames in its own scan, and that scan's recipe.
+    private func sceneRange(_ s: SceneID) -> (Range<Int>, Recipe)? {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
+            return (plan.range(ofScene: k), recipe)
+        }
+        if let f = organiser().films[s.film], let k = f.index(of: s.start) { return (f.range(k), f.recipe) }
+        return nil
+    }
+
+    /// The scene's number in its own scan: it stays the same wherever the scene is moved.
+    func sceneNumber(_ s: SceneID) -> Int {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) { return k + 1 }
+        return (organiser().films[s.film]?.index(of: s.start)).map { $0 + 1 } ?? 0
+    }
+
+    /// The name the user gave the scene ("" if none).
+    func sceneName(_ s: SceneID) -> String { sceneRange(s).map { $0.1.name(of: $0.0) } ?? "" }
+
+    /// "Name" or "Scene 3".
+    func sceneLabel(_ s: SceneID) -> String {
+        let n = sceneName(s)
+        return n.isEmpty ? "Scene \(sceneNumber(s))" : n
+    }
+
+    func renameScene(_ s: SceneID, to name: String) {
+        let old = organiser()
+        guard let (range, rec) = sceneRange(s), rec.name(of: range) != name.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        var r = rec
+        r.setName(name, of: range)
+        commit([s.film: r], old: old)
+    }
+
     // MARK: playback
 
     func togglePlay() { isPlaying ? stop() : play() }

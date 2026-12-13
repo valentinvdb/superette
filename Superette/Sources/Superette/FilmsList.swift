@@ -50,7 +50,7 @@ struct FilmsList: View {
         for it in library.shown {
             out.append(.film(it.name))
             guard expanded.contains(it.name) else { continue }
-            for (n, s) in o.sequence(of: it.name).enumerated() { out.append(.scene(s, home: it.name, number: n + 1)) }
+            for s in o.sequence(of: it.name) { out.append(.scene(s, home: it.name, number: model.sceneNumber(s))) }
         }
         return out
     }
@@ -71,6 +71,21 @@ struct FilmsList: View {
         model.moveScenes(scenes, to: film, before: before)
         expanded.insert(film)
         return true
+    }
+
+    /// Asks for the scene's name.
+    func renameScene(_ s: SceneID) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Scene"
+        alert.informativeText = "Scene \(model.sceneNumber(s)) of \(s.film). Leave it empty to remove the name."
+        let field = NSTextField(string: model.sceneName(s))
+        field.placeholderString = "Scene \(model.sceneNumber(s))"
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn { model.renameScene(s, to: field.stringValue) }
     }
 
     /// Asks for the film's new name.
@@ -98,6 +113,10 @@ struct FilmsList: View {
             var scenes = library.shown.flatMap { o.sequence(of: $0.name) }.filter { selection.contains(.scene($0)) }
             if scenes.isEmpty { scenes = [s] }
             var m: [MenuEntry] = []
+            if scenes.count == 1 {
+                m.append(.action("Rename Scene…") { renameScene(s) })
+                m.append(.separator)
+            }
             if let i = seq.firstIndex(of: s), scenes.count == 1 {
                 m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
                 m.append(.action("Move Down", enabled: i + 1 < seq.count) {
@@ -161,7 +180,8 @@ struct FilmsList: View {
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
                              menu: { row, sel in menu(for: row, selection: sel) },
                              drop: { scenes, film, before in drop(scenes, into: film, before: before) },
-                             rename: { renameFilm($0) })
+                             rename: { renameFilm($0) },
+                             renameScene: { renameScene($0) })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
@@ -193,12 +213,14 @@ struct SceneRow: View {
                 .frame(width: 64)
                 .opacity(info.removed ? 0.35 : 1)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Scene \(number)").strikethrough(info.removed)
+                let name = model.sceneName(scene)
+                Text(name.isEmpty ? "Scene \(number)" : name).lineLimit(1).strikethrough(info.removed)
                     .foregroundStyle(info.removed ? .secondary : .primary)
-                if scene.film != home {
-                    Text("from \(scene.film)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                } else if info.removed {
-                    Text("blank film, left out").font(.caption).foregroundStyle(.secondary)
+                let notes = [name.isEmpty ? nil : "Scene \(number)",
+                             scene.film != home ? "from \(scene.film)" : nil,
+                             scene.film == home && info.removed ? "blank film, left out" : nil].compactMap { $0 }
+                if !notes.isEmpty {
+                    Text(notes.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 2)

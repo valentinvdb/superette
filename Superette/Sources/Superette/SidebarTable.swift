@@ -42,6 +42,7 @@ struct SidebarTable: NSViewRepresentable {
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
     var drop: ([SceneID], String, SceneID?) -> Bool
     var rename: (String) -> Void = { _ in }
+    var renameScene: (SceneID) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -65,6 +66,8 @@ struct SidebarTable: NSViewRepresentable {
         m.delegate = context.coordinator
         table.menu = m
         context.coordinator.table = table
+        table.target = context.coordinator
+        table.doubleAction = #selector(Coordinator.doubleClicked)
         table.isFilm = { [weak c = context.coordinator] row in c?.isFilm(row) ?? false }
         table.filmDoubleClicked = { [weak c = context.coordinator] row in c?.rename(row) }
 
@@ -163,6 +166,12 @@ struct SidebarTable: NSViewRepresentable {
         func isFilm(_ row: Int) -> Bool {
             guard rows.indices.contains(row), case .film = rows[row] else { return false }
             return true
+        }
+
+        /// Double-click on a scene: name it.
+        @objc func doubleClicked() {
+            guard let table, rows.indices.contains(table.clickedRow), case .scene(let s, _, _) = rows[table.clickedRow] else { return }
+            parent.renameScene(s)
         }
 
         /// Double-click on a film: rename it.
