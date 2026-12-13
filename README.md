@@ -42,7 +42,7 @@ Folders are searched recursively, and scans already retimed to `<name>_18fps.mp4
 
 Where reels were taped together the scan has a few frames of blank film (white or flat grey after colour correction, sometimes with the tape visible), and films often end in leader. These frames are found automatically and left out of the output: nearly uniform, bright frames without the colour grain that even very flat real footage (night, haze, sky) has, plus washed-out or fogged frames right next to them. Each run lists them (`left out: N frames of blank film in K places: ...`); the report has them under `removed`, and the preview sheet marks their scenes `REMOVED`. On the 14 films analysed so far this leaves out 368 frames in 22 places, 140 of them in one film made of several taped reels. Use `keep` and `remove` in the recipe to change it.
 
-The macOS app goes a step further with scenes: a cut between two pictures of the same shot (the camera stopped and started again on it, often with a few overexposed frames) is dropped, and slivers of a few frames join the neighbouring scene. On the 14 films this drops about a fifth of the cuts. Split a scene again to restore one. The Python tool keeps every cut.
+The macOS app goes a step further with scenes: a cut between two pictures of the same shot (the camera stopped and started again on it, often with a few overexposed frames) is dropped, and slivers of a few frames join the neighbouring scene. On the 14 films this drops about a third of the cuts between scenes. Split a scene again to restore one. The Python tool keeps every cut.
 
 ## Review flags and manual fixes
 
