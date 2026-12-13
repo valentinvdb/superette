@@ -7,22 +7,29 @@ import SwiftUI
 /// analysis and batch export.
 enum SidebarSelection: Hashable {
     case film(String)
-    case scene(SceneID)
+    /// A scene as listed in a film (a copy is listed in two).
+    case scene(SceneID, in: String)
 }
 
 extension SceneID {
-    /// What a scene row carries when dragged.
-    var dragText: String { "superette-scene\t\(film)\t\(start)" }
+    /// What a scene row carries when dragged: the scene, and the film it is listed in.
+    func dragText(from listed: String) -> String { "superette-scene\t\(film)\t\(start)\t\(listed)" }
 
     /// Several dragged scenes: one per line.
-    static func dragged(_ items: [String]) -> [SceneID] {
-        items.flatMap { $0.split(separator: "\n").compactMap { SceneID(dragText: String($0)) } }
+    static func dragged(_ items: [String]) -> [SceneID] { draggedFrom(items).map(\.0) }
+
+    /// Dragged scenes, each with the film it was listed in.
+    static func draggedFrom(_ items: [String]) -> [(SceneID, String?)] {
+        items.flatMap { $0.split(separator: "\n").compactMap { line -> (SceneID, String?)? in
+            let p = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard p.count >= 3, p[0] == "superette-scene", let s = Int(p[2]) else { return nil }
+            return (SceneID(film: String(p[1]), start: s), p.count > 3 ? String(p[3]) : nil)
+        } }
     }
 
-    init?(dragText t: String) {
-        let p = t.split(separator: "\t", omittingEmptySubsequences: false)
-        guard p.count == 3, p[0] == "superette-scene", let s = Int(p[2]) else { return nil }
-        self.init(film: String(p[1]), start: s)
+    /// Where each dragged scene was listed (for `moveScenes`).
+    static func listedIn(_ items: [String]) -> [SceneID: String] {
+        Dictionary(draggedFrom(items).compactMap { s, f in f.map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
     }
 }
 
@@ -38,7 +45,7 @@ struct FilmsList: View {
         selected = new
         switch shown {
         case .film(let name)?: if name != model.outputFilm { model.openFilm(name) }
-        case .scene(let s)?: if s != model.currentScene { model.open(scene: s) }
+        case .scene(let s, let film)?: if s != model.currentScene || film != model.outputFilm { model.open(scene: s, in: film) }
         case nil: break
         }
     }
@@ -65,10 +72,11 @@ struct FilmsList: View {
         return Array(Set(expanded.flatMap { o.sequence(of: $0).map(\.film) })).filter { $0 != model.openName }
     }
 
-    func drop(_ scenes: [SceneID], into film: String, before: SceneID?) -> Bool {
+    /// `copy`: ⌥ held, copies go there (the scenes stay where they are).
+    func drop(_ scenes: [SceneID], from: [SceneID: String], into film: String, before: SceneID?, copy: Bool) -> Bool {
         let scenes = scenes.filter { $0 != before }
         guard !scenes.isEmpty else { return false }
-        model.moveScenes(scenes, to: film, before: before)
+        if copy { model.copyScenes(scenes, to: film, before: before) } else { model.moveScenes(scenes, to: film, before: before, from: from) }
         expanded.insert(film)
         return true
     }
@@ -80,8 +88,14 @@ struct FilmsList: View {
         case .scene(let s, let film, _):
             let o = model.organiser()
             let seq = o.sequence(of: film)
-            var scenes = library.shown.flatMap { o.sequence(of: $0.name) }.filter { selection.contains(.scene($0)) }
-            if scenes.isEmpty { scenes = [s] }
+            // the selected rows, in the list's order, with the film each is listed in
+            var picked = library.shown.flatMap { it in o.sequence(of: it.name).map { ($0, it.name) } }
+                .filter { selection.contains(.scene($0.0, in: $0.1)) }
+            if picked.isEmpty { picked = [(s, film)] }
+            var scenes: [SceneID] = []
+            for (x, _) in picked where !scenes.contains(x) { scenes.append(x) }
+            let from = Dictionary(picked.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
+            let isCopy = o.owner(of: s) != film
             var m: [MenuEntry] = []
             let allOut = scenes.allSatisfy(model.isLeftOut)
             let what = scenes.count > 1 ? "\(scenes.count) Scenes" : "Scene"
@@ -105,28 +119,52 @@ struct FilmsList: View {
             }
             m.append(.separator)
             if let i = seq.firstIndex(of: s), scenes.count == 1 {
-                m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
+                m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1], from: from) })
                 m.append(.action("Move Down", enabled: i + 1 < seq.count) {
-                    model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil)
+                    model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil, from: from)
                 })
             }
+            let titled = { (name: String) in model.title(of: name).isEmpty ? name : model.title(of: name) }
             m.append(.submenu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film", [
-                .action("New Film…") { if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes) { expanded.insert(n) } },
+                .action("New Film…") {
+                    if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes, from: from) { expanded.insert(n) }
+                },
                 .separator,
             ] + others(film).map { other in
-                .action(model.title(of: other.name).isEmpty ? other.name : model.title(of: other.name)) {
-                    model.moveScenes(scenes, to: other.name)
+                .action(titled(other.name)) {
+                    model.moveScenes(scenes, to: other.name, from: from)
                     expanded.insert(other.name)
                 }
             }))
-            m.append(.action("New Film from \(what)") { if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes) { expanded.insert(n) } })
+            // copies: the scenes stay here and play there too (not in a film they already belong to)
+            m.append(.submenu(scenes.count > 1 ? "Copy \(scenes.count) Scenes to Film" : "Copy to Film", [
+                .action("New Film…") {
+                    if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes, copy: true) { expanded.insert(n) }
+                },
+                .separator,
+            ] + others(film).filter { other in !scenes.allSatisfy { o.owner(of: $0) == other.name } }.map { other in
+                .action(titled(other.name)) {
+                    model.copyScenes(scenes, to: other.name)
+                    expanded.insert(other.name)
+                }
+            }))
+            m.append(.action("New Film from \(what)") {
+                if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes, from: from) { expanded.insert(n) }
+            })
             if scenes.count == 1, let i = seq.firstIndex(of: s), i > 0 {
                 m.append(.action("Split Film Here") {
-                    model.splitFilm(at: s)
+                    model.splitFilm(at: s, in: film)
                     if let n = model.renameRequest { expanded.insert(n) }
                 })
             }
-            if s.film != film, scenes.count == 1 { m.append(.action("Back to \(s.film)") { model.sendHome(s) }) }
+            if scenes.count == 1 {
+                if isCopy {
+                    m.append(.separator)
+                    m.append(.action("Remove Copy from This Film") { model.removeCopy(s, from: film) })
+                } else if s.film != film {
+                    m.append(.action("Back to \(s.film)") { model.sendHome(s) })
+                }
+            }
             return m
         case .film(let name):
             guard let it = library.item(named: name) else { return [] }
@@ -137,7 +175,8 @@ struct FilmsList: View {
                 m.append(.separator)
             }
             if it.files.isCollection {
-                let n = model.organiser().sequence(of: name).count
+                let o = model.organiser()
+                let n = o.sequence(of: name).filter { o.owner(of: $0) == name }.count
                 m.append(.action(n == 0 ? "Delete Film" : "Delete Film (\(n) scenes go back to their scans)") { model.deleteFilm(name) })
             } else {
                 m.append(.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) })
@@ -184,14 +223,17 @@ struct FilmsList: View {
                              setSelected: { sel, shown in select(sel, shown: shown) },
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
                              menu: { row, sel in menu(for: row, selection: sel) },
-                             drop: { scenes, film, before in drop(scenes, into: film, before: before) },
+                             drop: { scenes, from, film, before, copy in drop(scenes, from: from, into: film, before: before, copy: copy) },
                              leaveOut: { model.toggleLeftOut($0) },
                              editRequest: model.renameRequest.map { .film($0) },
                              editStarted: { model.renameRequest = nil })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
-                    if let s = model.currentScene, !selected.contains(.scene(s)) { selected = [.scene(s)] }
+                    if let s = model.currentScene {
+                        let row = SidebarSelection.scene(s, in: model.outputFilm ?? s.film)
+                        if !selected.contains(row) { selected = [row] }
+                    }
                 }
                 .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
                 .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }
@@ -214,7 +256,7 @@ struct SceneRow: View {
         HStack(spacing: 6) {
             Image(systemName: "line.3.horizontal")
                 .font(.caption).foregroundStyle(.tertiary)
-                .help("Drag to move the scene; ⌘-click to move several")
+                .help("Drag to move the scene, ⌥-drag to copy it; ⌘-click to pick several")
             SceneThumb(model: model, scene: scene)
                 .frame(width: 64)
                 .opacity(info.removed ? 0.35 : 1)
@@ -222,9 +264,11 @@ struct SceneRow: View {
                 let name = model.sceneName(scene)
                 Text(name.isEmpty ? "Scene \(number)" : name).lineLimit(1).strikethrough(info.removed)
                     .foregroundStyle(info.removed ? .secondary : .primary)
-                    .opacity(model.editingName == .scene(scene) ? 0 : 1)
+                    .opacity(model.editingName == .scene(scene, in: home) ? 0 : 1)
                     .sidebarTitle()
+                let copy = model.isCopy(scene, in: home)
                 let notes = [name.isEmpty ? nil : "Scene \(number)",
+                             copy ? "copy" : nil,
                              scene.film != home ? "from \(scene.film)" : nil,
                              info.removed ? (model.isBlank(scene) ? "blank film, left out" : "left out") : nil].compactMap { $0 }
                 if !notes.isEmpty {
@@ -232,6 +276,10 @@ struct SceneRow: View {
                 }
             }
             Spacer(minLength: 2)
+            if model.isCopy(scene, in: home) {
+                Image(systemName: "square.on.square").foregroundStyle(.secondary)
+                    .help("A copy: the scene belongs to \(model.organiser().owner(of: scene)) and plays here too. Its name, colour and steadiness are the same in both films.")
+            }
             if info.adjusted { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted") }
             if info.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange) }
             Text(info.duration).font(.caption).monospacedDigit().foregroundStyle(.secondary)

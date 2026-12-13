@@ -519,15 +519,15 @@ struct ContactSheet: View {
                         .id(s)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
-                            model.open(scene: s)
+                            model.open(scene: s, in: film)
                             model.contactSheet = false
                         }
-                        .onTapGesture { model.open(scene: s) }
-                        .draggable(s.dragText)
+                        .onTapGesture { model.open(scene: s, in: film) }
+                        .draggable(s.dragText(from: film))
                         .dropDestination(for: String.self) { items, _ in
                             let moving = SceneID.dragged(items).filter { $0 != s }
                             guard !moving.isEmpty else { return false }
-                            model.moveScenes(moving, to: film, before: s)
+                            model.moveScenes(moving, to: film, before: s, from: SceneID.listedIn(items))
                             return true
                         }
                         .help("Click to select, double-click to open in the viewer, drag to reorder")

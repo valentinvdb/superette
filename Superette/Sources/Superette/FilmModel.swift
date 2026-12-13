@@ -243,7 +243,7 @@ final class FilmModel {
         let o = organiser()
         var all: [SceneID] = []
         for it in library.shown { all += o.sequence(of: it.name) }
-        if !all.contains(here) { all = o.sequence(of: o.owner(of: here)) + all }
+        if !all.contains(here) { all = o.sequence(of: outputFilm ?? o.owner(of: here)) + all }
         guard let i = all.firstIndex(of: here) else { return }
         for d in 1 ..< max(all.count, 1) {
             let s = all[(i + d) % all.count]
@@ -261,7 +261,7 @@ final class FilmModel {
     func stepScene(_ d: Int) {
         guard let here = currentScene else { return }
         let o = organiser()
-        let seq = o.sequence(of: o.owner(of: here))
+        let seq = o.sequence(of: outputFilm ?? o.owner(of: here))
         guard let i = seq.firstIndex(of: here), seq.indices.contains(i + d) else { return }
         open(scene: seq[i + d])
     }
@@ -306,11 +306,20 @@ final class FilmModel {
         return SceneID(film: openName, start: plan.scenes[scene].start)
     }
 
-    /// The film the scene on screen belongs to (where it is exported).
+    /// The film chosen in the list, when the scene on screen is a copy there (it belongs to another).
+    private(set) var viewing: String?
+
+    /// The film being watched: the one the scene on screen belongs to, or the film
+    /// it was opened in from the list when it is a copy there (that one plays and is exported).
     var outputFilm: String? {
         guard let s = currentScene else { return nil }
-        return organiser().owner(of: s)
+        let o = organiser()
+        if let v = viewing, o.sequence(of: v).contains(s) { return v }
+        return o.owner(of: s)
     }
+
+    /// Scene `s` plays in film `x` as a copy (it belongs to another film).
+    func isCopy(_ s: SceneID, in x: String) -> Bool { organiser().owner(of: s) != x }
 
     /// One scene of the film on screen, in the film's order (it may come from another scan).
     struct TimelineScene {
@@ -326,7 +335,7 @@ final class FilmModel {
     func filmTimeline() -> [TimelineScene] {
         guard let here = currentScene else { return [] }
         let o = organiser()
-        var seq = o.sequence(of: o.owner(of: here))
+        var seq = o.sequence(of: outputFilm ?? o.owner(of: here))
         if !seq.contains(here), let plan, let openName { seq = plan.scenes.map { SceneID(film: openName, start: $0.start) } }
         return seq.compactMap { s in
             guard let (r, _) = sceneRange(s) else { return nil }
@@ -361,7 +370,9 @@ final class FilmModel {
     }
 
     /// Shows scene `s`, opening its scan if needed.
-    func open(scene s: SceneID, at f: Int? = nil, play: Bool = false) {
+    /// `film`: the film it is watched in (it may be a copy there); by default the one being watched, if the scene is in it.
+    func open(scene s: SceneID, in film: String? = nil, at f: Int? = nil, play: Bool = false) {
+        if let film { viewing = film } else if let v = viewing, !organiser().sequence(of: v).contains(s) { viewing = nil }
         if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
             goToScene(k)
             if let f { frame = min(max(f, 0), plan.frames - 1) }
@@ -376,7 +387,7 @@ final class FilmModel {
 
     /// Opens a film from the list: its first scene (which may come from another scan).
     func openFilm(_ name: String) {
-        if let s = organiser().sequence(of: name).first { return open(scene: s) }
+        if let s = organiser().sequence(of: name).first { return open(scene: s, in: name) }
         if let it = library.item(named: name), !it.files.isCollection { open(it.files.scan) }
     }
 
@@ -405,8 +416,19 @@ final class FilmModel {
         restore(Snapshot(recipes: changes))
     }
 
-    func moveScenes(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
-        organise { $0.move(scenes, to: x, before: before) }
+    /// `from`: the film each scene was listed in (a copy listed there moves as a copy).
+    func moveScenes(_ scenes: [SceneID], to x: String, before: SceneID? = nil, from: [SceneID: String] = [:]) {
+        organise { $0.move(scenes, to: x, before: before, from: from) }
+    }
+
+    /// The scenes play in film `x` too; they stay in their own film (one scene, two places).
+    func copyScenes(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
+        organise { $0.copy(scenes, to: x, before: before) }
+    }
+
+    /// Takes the copy of `s` out of film `x`; the scene stays in its own film.
+    func removeCopy(_ s: SceneID, from x: String) {
+        organise { $0.removeCopy(s, from: x) }
     }
 
     func mergeFilm(_ a: String, into x: String) { organise { $0.merge(a, into: x) } }
@@ -439,8 +461,9 @@ final class FilmModel {
 
     /// Makes a new film titled `title` and moves `scenes` into it, in this order.
     /// Its file goes next to the first scene's scan's files.
+    /// `copy`: copies of the scenes go there (they stay where they are); `from`: as for `moveScenes`.
     @discardableResult
-    func newFilm(title: String, scenes: [SceneID]) -> String? {
+    func newFilm(title: String, scenes: [SceneID], copy: Bool = false, from: [SceneID: String] = [:]) -> String? {
         guard let first = scenes.first, let home = library.item(named: first.film) ?? library.item(named: organiser().owner(of: first)) else { return nil }
         let folder = home.files.folder
         let name = library.freeName(title, in: folder)
@@ -455,22 +478,23 @@ final class FilmModel {
             return nil
         }
         library.add(collection: files)
-        moveScenes(scenes, to: name)
+        if copy { copyScenes(scenes, to: name) } else { moveScenes(scenes, to: name, from: from) }
         renameRequest = name
         return name
     }
 
     /// Starts a new film at scene `s`: it and every scene after it in its film move there.
-    func splitFilm(at s: SceneID) {
+    func splitFilm(at s: SceneID, in film: String? = nil) {
         let o = organiser()
-        let film = o.owner(of: s)
+        let film = film ?? o.owner(of: s)
         let seq = o.sequence(of: film)
         guard let i = seq.firstIndex(of: s), i > 0 else { return }
         let base = { let t = title(of: film); return t.isEmpty ? film : t }()
         // "<film> (part 2)", or the next part number when the film was split before
         var n = 2
         while library.items.contains(where: { title(of: $0.name) == "\(base) (part \(n))" || $0.name == "\(base) (part \(n))" }) { n += 1 }
-        newFilm(title: "\(base) (part \(n))", scenes: Array(seq[i...]))
+        let rest = Array(seq[i...])
+        newFilm(title: "\(base) (part \(n))", scenes: rest, from: Dictionary(rest.map { ($0, film) }, uniquingKeysWith: { a, _ in a }))
     }
 
     /// A new film's default title, free in the list.
@@ -486,7 +510,9 @@ final class FilmModel {
     /// Deletes a film made of scenes: its scenes go back to their scans, its file to the Trash.
     func deleteFilm(_ name: String) {
         guard let it = library.item(named: name), it.files.isCollection else { return }
-        let scenes = organiser().sequence(of: name)
+        // its own scenes go home; copies of other films' scenes just go
+        let o = organiser()
+        let scenes = o.sequence(of: name).filter { o.owner(of: $0) == name }
         if !scenes.isEmpty { organise { o in for s in scenes { o.sendHome(s) } } }
         let fm = FileManager.default
         for url in [it.files.recipe, ExportRecord.url(forPlan: it.files.plan)] where fm.fileExists(atPath: url.path) {

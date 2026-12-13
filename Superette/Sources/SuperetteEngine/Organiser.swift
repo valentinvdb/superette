@@ -6,10 +6,13 @@ import Foundation
 public struct SceneRef: Codable, Sendable, Hashable {
     public var film: String?
     public var frame: Int
+    /// A copy: the scene plays here too, but belongs to another film (its own, or the one it was moved to).
+    public var copy: Bool?
 
-    public init(film: String? = nil, frame: Int) {
+    public init(film: String? = nil, frame: Int, copy: Bool? = nil) {
         self.film = film
         self.frame = frame
+        self.copy = copy
     }
 }
 
@@ -180,7 +183,8 @@ public struct Organiser: Sendable {
             let name = ref.film ?? x
             guard let f = films[name], let k = f.scene(of: ref.frame) else { continue }
             let id = SceneID(film: name, start: f.starts[k])
-            if pool.contains(id), seen.insert(id).inserted { placed.append(id) }
+            // its own scenes, and copies of other films' scenes
+            if pool.contains(id) || ref.copy == true, seen.insert(id).inserted { placed.append(id) }
         }
         let rest = candidates.filter { !seen.contains($0) }.sorted {
             ($0.film == x ? 0 : 1, $0.film, $0.start) < ($1.film == x ? 0 : 1, $1.film, $1.start)
@@ -219,21 +223,31 @@ public struct Organiser: Sendable {
 
     /// Puts `scenes` into film `x`, before scene `before` (or at the end): to
     /// reorder a film, or to move scenes from one film to another.
-    public mutating func move(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
+    /// `from`: the film each scene was listed in, when that is a copy of it (the copy moves, not the scene).
+    public mutating func move(_ scenes: [SceneID], to x: String, before: SceneID? = nil, from: [SceneID: String] = [:]) {
         guard films[x] != nil else { return }
         let moving = scenes.filter { films[$0.film]?.index(of: $0.start) != nil }
         guard !moving.isEmpty else { return }
+        // copies dragged out of another film: that film loses its copy
+        for s in moving {
+            if let src = from[s], src != x, isCopy(s, in: src) { removeCopy(s, from: src) }
+        }
         var seq = sequence(of: x).filter { !moving.contains($0) }
         let at = before.flatMap { b in seq.firstIndex(of: b) } ?? seq.count
         seq.insert(contentsOf: moving, at: at)
-        for s in moving { setOwner(s, x) }
+        for s in moving {
+            // a copy stays a copy (here or in another film); a film's own scene changes film
+            let copied = from[s].map { owner(of: s) != $0 } ?? false
+            if !copied { setOwner(s, x) }
+        }
         setOrder(x, seq)
     }
 
-    /// Every scene of film `a` goes to the end of film `x`, in `a`'s order.
+    /// Every scene of film `a` goes to the end of film `x`, in `a`'s order (its copies stay copies).
     public mutating func merge(_ a: String, into x: String) {
         guard a != x else { return }
-        move(sequence(of: a), to: x)
+        let seq = sequence(of: a)
+        move(seq, to: x, from: Dictionary(seq.map { ($0, a) }, uniquingKeysWith: { f, _ in f }))
     }
 
     /// Scene `s` goes back to its own film, where it was in its scan.
@@ -253,11 +267,17 @@ public struct Organiser: Sendable {
     public mutating func didSplit(_ film: String, scene old: Range<Int>, at cut: Int) {
         guard films[film] != nil, old.contains(cut), cut > old.lowerBound else { return }
         let firstHalf = (old.lowerBound + cut - 1) / 2
-        // places in orders point at the first half; the second follows it
+        // places in orders point at the first half; the second follows it (a copy lists it too)
         for name in films.keys {
-            guard var o = films[name]!.recipe.order else { continue }
-            for j in o.indices where (o[j].film ?? name) == film && old.contains(o[j].frame) { o[j].frame = firstHalf }
-            films[name]!.recipe.order = o
+            guard let o = films[name]!.recipe.order else { continue }
+            var out: [SceneRef] = []
+            for var r in o {
+                guard (r.film ?? name) == film, old.contains(r.frame) else { out.append(r); continue }
+                r.frame = firstHalf
+                out.append(r)
+                if r.copy == true { out.append(SceneRef(film: r.film, frame: (cut + old.upperBound - 1) / 2, copy: true)) }
+            }
+            films[name]!.recipe.order = out
         }
         var give = films[film]!.recipe.give ?? [:]
         if let (_, to) = give.first(where: { Int($0.key).map(old.contains) ?? false }) {
@@ -281,9 +301,33 @@ public struct Organiser: Sendable {
     private mutating func setOrder(_ x: String, _ seq: [SceneID]) {
         films[x]!.recipe.order = seq.compactMap { s in
             guard let f = films[s.film], let k = f.index(of: s.start) else { return nil }
-            return SceneRef(film: s.film == x ? nil : s.film, frame: f.anchor(k))
+            return SceneRef(film: s.film == x ? nil : s.film, frame: f.anchor(k), copy: owner(of: s) == x ? nil : true)
         }
         normalizeOrder(x)
+    }
+
+    // MARK: copies
+
+    /// Scene `s` plays in film `x` as a copy (it belongs to another film).
+    public func isCopy(_ s: SceneID, in x: String) -> Bool {
+        owner(of: s) != x && sequence(of: x).contains(s)
+    }
+
+    /// Copies of `scenes` go into film `x` (before `before`, else at its end); their own film keeps them.
+    public mutating func copy(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
+        guard films[x] != nil else { return }
+        let adding = scenes.filter { films[$0.film]?.index(of: $0.start) != nil && owner(of: $0) != x }
+        guard !adding.isEmpty else { return }
+        var seq = sequence(of: x).filter { !adding.contains($0) }
+        let at = before.flatMap { b in seq.firstIndex(of: b) } ?? seq.count
+        seq.insert(contentsOf: adding, at: at)
+        setOrder(x, seq)
+    }
+
+    /// Takes the copy of scene `s` out of film `x` (the scene stays in its own film).
+    public mutating func removeCopy(_ s: SceneID, from x: String) {
+        guard isCopy(s, in: x) else { return }
+        setOrder(x, sequence(of: x).filter { $0 != s })
     }
 
     /// No `order` when it is the one the film would have anyway.

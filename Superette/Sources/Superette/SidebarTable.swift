@@ -10,7 +10,7 @@ enum SidebarRow: Hashable {
     var selection: SidebarSelection {
         switch self {
         case .film(let n): .film(n)
-        case .scene(let s, _, _): .scene(s)
+        case .scene(let s, let home, _): .scene(s, in: home)
         }
     }
 
@@ -40,7 +40,8 @@ struct SidebarTable: NSViewRepresentable {
     var setSelected: (Set<SidebarSelection>, SidebarSelection?) -> Void
     var toggle: (String) -> Void
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
-    var drop: ([SceneID], String, SceneID?) -> Bool
+    /// Scenes dropped: where each was listed, the film they go to, before which scene, and whether as copies (⌥).
+    var drop: ([SceneID], [SceneID: String], String, SceneID?, Bool) -> Bool
     var leaveOut: ([SceneID]) -> Void = { _ in }
     /// A row to start renaming as soon as it is shown (a new film).
     var editRequest: SidebarRow? = nil
@@ -60,7 +61,7 @@ struct SidebarTable: NSViewRepresentable {
         table.allowsEmptySelection = true
         table.intercellSpacing = NSSize(width: 0, height: 2)
         table.registerForDraggedTypes([.string])
-        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([.move, .copy], forLocal: true)  // ⌥-drag copies
         table.draggingDestinationFeedbackStyle = .gap
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
@@ -302,9 +303,9 @@ struct SidebarTable: NSViewRepresentable {
         // MARK: drag and drop
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard case .scene(let s, _, _) = rows[row] else { return nil }  // films don't move
+            guard case .scene(let s, let home, _) = rows[row] else { return nil }  // films don't move
             let item = NSPasteboardItem()
-            item.setString(s.dragText, forType: .string)
+            item.setString(s.dragText(from: home), forType: .string)
             return item
         }
 
@@ -330,17 +331,20 @@ struct SidebarTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                        proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
             guard info.draggingPasteboard.string(forType: .string)?.hasPrefix("superette-scene") == true else { return [] }
-            if op == .on, row < rows.count, case .film = rows[row] { return .move }  // onto a film: at its end
+            // ⌥ held: a copy
+            let kind: NSDragOperation = info.draggingSourceOperationMask == .copy ? .copy : .move
+            if op == .on, row < rows.count, case .film = rows[row] { return kind }  // onto a film: at its end
             if op == .on { tableView.setDropRow(row, dropOperation: .above) }
-            return film(above: row) == nil ? [] : .move
+            return film(above: row) == nil ? [] : kind
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation op: NSTableView.DropOperation) -> Bool {
             let texts = (info.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: .string) }
             let moving = SceneID.dragged(texts)
             guard !moving.isEmpty else { return false }
+            let from = SceneID.listedIn(texts), copy = info.draggingSourceOperationMask == .copy
             if op == .on, row < rows.count, case .film(let name) = rows[row] {
-                return parent.drop(moving, name, nil)
+                return parent.drop(moving, from, name, nil, copy)
             }
             guard let target = film(above: row) else { return false }
             // before the first scene from here on in the same film that is not being moved
@@ -354,7 +358,7 @@ struct SidebarTable: NSViewRepresentable {
                 i += 1
             }
             dragging = false
-            return parent.drop(moving, target, before)
+            return parent.drop(moving, from, target, before, copy)
         }
 
         // MARK: menu
