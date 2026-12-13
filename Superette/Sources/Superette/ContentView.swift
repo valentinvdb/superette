@@ -153,6 +153,18 @@ struct Transport: View {
         .background(.bar)
     }
 
+    /// Where the picture is in the film (its scenes in order, without the left-out ones), and in the scan.
+    var position: String {
+        let bar = model.filmTimeline()
+        var t = 0, total = 0
+        for s in bar where !s.out {
+            if s.id == model.currentScene { t = total + max(model.frame - s.frames.lowerBound, 0) }
+            total += s.frames.count
+        }
+        if bar.isEmpty { return "\(timecode(model.frame, fps: model.fps))  ·  frame \(model.frame)" }
+        return "\(timecode(t, fps: model.fps)) / \(timecode(total, fps: model.fps))  ·  frame \(model.frame)"
+    }
+
     var controls: some View {
         HStack(spacing: 12) {
             Button { model.togglePlay() } label: {
@@ -160,8 +172,8 @@ struct Transport: View {
             }
             .buttonStyle(.borderless)
             .help("Play / pause (Space)")
-            Text("\(timecode(model.frame, fps: model.fps))  ·  frame \(model.frame)")
-                .monospacedDigit().foregroundStyle(.secondary)
+            Text(position).monospacedDigit().foregroundStyle(.secondary)
+                .help("Time in the film as exported (left-out scenes don't count), and the frame in the scan")
             Spacer()
             Toggle("Loop scene", isOn: $model.loopScene).toggleStyle(.button).help("Loop the scene (L)")
             Picker("View", selection: $model.mode) {
@@ -178,25 +190,32 @@ struct Transport: View {
     }
 }
 
-/// The scan as a thick bar of scenes (in the scan's order), like chapters:
-/// played time filled, the scene numbers below. Click or drag to move.
+/// The film as a thick bar of scenes in its order (as it plays and is exported, with
+/// scenes from other scans), like chapters: played time filled, scene numbers below.
+/// Click or drag to move; a scene from another scan opens that scan where you let go.
 struct ChapterBar: View {
     let model: FilmModel
+    /// While dragging over a scene of another scan: where in the film (frames from the start).
+    @State private var dragging: Int?
 
     var body: some View {
-        let n = max(model.frames, 1)
-        let starts = model.plan?.scenes.map(\.start) ?? [0]
-        let current = starts.lastIndex { $0 <= model.frame } ?? 0
+        let bar = model.filmTimeline()
+        let offsets = bar.reduce(into: [0]) { $0.append($0.last! + $1.frames.count) }
+        let n = max(offsets.last!, 1)
+        let current = bar.firstIndex { $0.id == model.currentScene }
+        let here = current.map { offsets[$0] + min(max(model.frame - bar[$0].frames.lowerBound, 0), bar[$0].frames.count - 1) } ?? 0
+        let pos = dragging ?? here
+        let shown = dragging.map { d in offsets.lastIndex { $0 <= d }.map { min($0, bar.count - 1) } } ?? current
         GeometryReader { geo in
             let w = geo.size.width
             let x = { (f: Int) in CGFloat(f) / CGFloat(n) * w }
-            let played = x(model.frame + 1)
+            let played = x(pos + 1)
             ZStack(alignment: .topLeading) {
-                ForEach(starts.indices, id: \.self) { k in
-                    let a = x(starts[k]), b = x(k + 1 < starts.count ? starts[k + 1] : n)
-                    let gap: CGFloat = starts.count > 1 ? 1 : 0
+                ForEach(bar.indices, id: \.self) { k in
+                    let a = x(offsets[k]), b = x(offsets[k + 1])
+                    let gap: CGFloat = bar.count > 1 ? 1 : 0
                     let segW = max(b - a - 2 * gap, 1)
-                    let out = model.isRemoved(k)
+                    let out = bar[k].out
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Color.primary.opacity(out ? 0.07 : 0.18))
                         Rectangle().fill(Color.accentColor.opacity(out ? 0.35 : 1))
@@ -205,30 +224,46 @@ struct ChapterBar: View {
                     .frame(width: segW, height: 8)
                     .clipShape(RoundedRectangle(cornerRadius: 2.5))
                     .offset(x: a + gap)
-                    .help(model.plan.map { _ in sceneTip(k) } ?? "")
-                    if segW >= 14 || k == current {
-                        Text("\(k + 1)")
-                            .font(.system(size: 9, weight: k == current ? .bold : .regular)).monospacedDigit()
-                            .foregroundStyle(k == current ? Color.accentColor : .secondary)
+                    .help(tip(bar[k]))
+                    if segW >= 14 || k == shown {
+                        Text("\(bar[k].number)")
+                            .font(.system(size: 9, weight: k == shown ? .bold : .regular)).monospacedDigit()
+                            .italic(bar[k].id.film != model.openName)
+                            .foregroundStyle(k == shown ? Color.accentColor : .secondary)
                             .fixedSize()
                             .position(x: a + (b - a) / 2, y: 17)
                     }
                 }
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                model.stop()
-                model.frame = min(max(Int(g.location.x / max(w, 1) * CGFloat(n)), 0), n - 1)
-            })
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { g in
+                    guard !bar.isEmpty else { return }
+                    let p = min(max(Int(g.location.x / max(w, 1) * CGFloat(n)), 0), n - 1)
+                    let k = min(offsets.lastIndex { $0 <= p } ?? 0, bar.count - 1)
+                    model.stop()
+                    if bar[k].id.film == model.openName {
+                        dragging = nil
+                        model.open(scene: bar[k].id, at: bar[k].frames.lowerBound + p - offsets[k])
+                    } else {
+                        dragging = p  // another scan: opened when the drag ends
+                    }
+                }
+                .onEnded { _ in
+                    defer { dragging = nil }
+                    guard let p = dragging, !bar.isEmpty else { return }
+                    let k = min(offsets.lastIndex { $0 <= p } ?? 0, bar.count - 1)
+                    model.open(scene: bar[k].id, at: bar[k].frames.lowerBound + p - offsets[k])
+                })
         }
         .frame(height: 22)
     }
 
-    private func sceneTip(_ k: Int) -> String {
-        guard let plan = model.plan, let name = model.openName else { return "" }
-        let s = SceneID(film: name, start: plan.scenes[k].start)
-        let label = model.sceneName(s)
-        return label.isEmpty ? "Scene \(k + 1)" : "Scene \(k + 1): \(label)"
+    private func tip(_ s: FilmModel.TimelineScene) -> String {
+        var t = s.name.isEmpty ? "Scene \(s.number)" : "Scene \(s.number): \(s.name)"
+        if s.id.film != model.openName { t += " · from \(s.id.film)" }
+        if s.out { t += " · left out" }
+        return t
     }
 }
 

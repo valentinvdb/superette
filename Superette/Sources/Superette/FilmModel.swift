@@ -312,6 +312,28 @@ final class FilmModel {
         return organiser().owner(of: s)
     }
 
+    /// One scene of the film on screen, in the film's order (it may come from another scan).
+    struct TimelineScene {
+        let id: SceneID
+        let frames: Range<Int>
+        let number: Int
+        let out: Bool
+        let name: String
+    }
+
+    /// The film the scene on screen belongs to, scene by scene in its order
+    /// (as it plays and is exported); the open scan's scenes if it isn't in one.
+    func filmTimeline() -> [TimelineScene] {
+        guard let here = currentScene else { return [] }
+        let o = organiser()
+        var seq = o.sequence(of: o.owner(of: here))
+        if !seq.contains(here), let plan, let openName { seq = plan.scenes.map { SceneID(film: openName, start: $0.start) } }
+        return seq.compactMap { s in
+            guard let (r, _) = sceneRange(s) else { return nil }
+            return TimelineScene(id: s, frames: r, number: sceneNumber(s), out: isLeftOut(s), name: sceneName(s))
+        }
+    }
+
     /// The library's organisation with this film as it is in memory (its newest recipe and plan).
     func organiser() -> Organiser {
         let key = OrganiserKey(library: library.organiserVersion, film: openName, plan: planVersion, recipe: recipe)
@@ -339,14 +361,15 @@ final class FilmModel {
     }
 
     /// Shows scene `s`, opening its scan if needed.
-    func open(scene s: SceneID, play: Bool = false) {
+    func open(scene s: SceneID, at f: Int? = nil, play: Bool = false) {
         if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
             goToScene(k)
+            if let f { frame = min(max(f, 0), plan.frames - 1) }
             if play { self.play() }
             return
         }
         guard let it = library.item(named: s.film) else { return }
-        pendingStart = s.start
+        pendingStart = f ?? s.start
         playAfterOpen = play
         if it.outline != nil { openedScan = it.files.scan; loadPlan(it.files.plan) } else { open(it.files.scan) }
     }
@@ -454,6 +477,8 @@ final class FilmModel {
                 ranges.append(plan.range(ofScene: k))
                 i += 1
             }
+            // left-out scenes of other scans: not worth opening them only to skip them
+            while i < seq.count, seq[i].film != here.film, isLeftOut(seq[i]) { i += 1 }
             if i < seq.count { next = seq[i] }
             if ranges.isEmpty { ranges = [plan.range(ofScene: scene)] }
         }
