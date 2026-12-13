@@ -15,6 +15,5 @@ wheels/
 # Film scans, renders and hand-graded examples: large, private, regenerable
 raw/
 example_manual_process/
-processed/*
-# ...except recipes: manual decisions per film, worth keeping
-!processed/*.recipe.json
+# Recipes too: their file names are film names (private); back them up with the scans
+processed/
