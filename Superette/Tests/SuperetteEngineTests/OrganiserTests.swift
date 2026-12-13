@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SuperetteEngine
 
@@ -59,5 +60,33 @@ struct OrganiserTests {
         o.move(ids("a", [100, 300]), to: "b", before: SceneID(film: "b", start: 50))
         #expect(o.sequence(of: "a") == ids("a", [0, 200]))
         #expect(o.sequence(of: "b") == [SceneID(film: "b", start: 0)] + ids("a", [100, 300]) + [SceneID(film: "b", start: 50)])
+    }
+}
+
+struct CollectionTests {
+    func ids(_ film: String, _ starts: [Int]) -> [SceneID] { starts.map { SceneID(film: film, start: $0) } }
+
+    @Test func splitIntoAFilmOfItsOwn() {
+        let folder = URL(fileURLWithPath: "/tmp")
+        var a = FilmOutline(name: "a", starts: [0, 100, 200, 300], frames: 400)
+        a.planFPS = 16
+        var o = Organiser([a, FilmOutline(collection: "a (part 2)", folder: folder, recipe: Recipe())])
+        #expect(o.films["a (part 2)"]!.isCollection)
+        o.move(ids("a", [200, 300]), to: "a (part 2)")
+        #expect(o.sequence(of: "a") == ids("a", [0, 100]))
+        #expect(o.sequence(of: "a (part 2)") == ids("a", [200, 300]))
+        #expect(o.fps(of: "a (part 2)") == 16)  // its scenes' speed
+        // the scenes' ownership is in the scan's recipe, the order in the new film's
+        let changes = o.changes(from: Organiser([a, FilmOutline(collection: "a (part 2)", folder: folder, recipe: Recipe())]))
+        #expect(changes["a"]?.give?.count == 2)
+        #expect(changes["a (part 2)"] == nil)  // in scan order already: no order to keep
+        o.move(ids("a", [300]), to: "a (part 2)", before: SceneID(film: "a", start: 200))
+        #expect(o.films["a (part 2)"]!.recipe.order?.count == 2)
+        #expect(o.sequence(of: "a (part 2)") == ids("a", [300, 200]))
+        // deleting: the scenes go back home
+        o.sendHome(SceneID(film: "a", start: 200))
+        o.sendHome(SceneID(film: "a", start: 300))
+        #expect(o.sequence(of: "a") == ids("a", [0, 100, 200, 300]))
+        #expect(o.sequence(of: "a (part 2)").isEmpty)
     }
 }

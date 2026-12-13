@@ -98,12 +98,22 @@ struct FilmsList: View {
                     model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil)
                 })
             }
-            m.append(.submenu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film", others(film).map { other in
-                .action(other.name) {
+            m.append(.submenu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film", [
+                .action("New Film…") { if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes) { expanded.insert(n) } },
+                .separator,
+            ] + others(film).map { other in
+                .action(model.title(of: other.name).isEmpty ? other.name : model.title(of: other.name)) {
                     model.moveScenes(scenes, to: other.name)
                     expanded.insert(other.name)
                 }
             }))
+            m.append(.action("New Film from \(what)") { if let n = model.newFilm(title: model.untitledFilm(), scenes: scenes) { expanded.insert(n) } })
+            if scenes.count == 1, let i = seq.firstIndex(of: s), i > 0 {
+                m.append(.action("Split Film Here") {
+                    model.splitFilm(at: s)
+                    if let n = model.renameRequest { expanded.insert(n) }
+                })
+            }
             if s.film != film, scenes.count == 1 { m.append(.action("Back to \(s.film)") { model.sendHome(s) }) }
             return m
         case .film(let name):
@@ -114,7 +124,12 @@ struct FilmsList: View {
                 m.append(.action(done ? "Mark as Not Reviewed" : "Mark as Reviewed") { model.setReviewed(!done, film: name) })
                 m.append(.separator)
             }
-            m.append(.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) })
+            if it.files.isCollection {
+                let n = model.organiser().sequence(of: name).count
+                m.append(.action(n == 0 ? "Delete Film" : "Delete Film (\(n) scenes go back to their scans)") { model.deleteFilm(name) })
+            } else {
+                m.append(.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) })
+            }
             if library.status(it) == .exported || library.status(it) == .changed {
                 m.append(.action("Show Export in Finder") {
                     if let u = library.lastExport(it) { NSWorkspace.shared.activateFileViewerSelecting([u]) }
@@ -158,7 +173,9 @@ struct FilmsList: View {
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
                              menu: { row, sel in menu(for: row, selection: sel) },
                              drop: { scenes, film, before in drop(scenes, into: film, before: before) },
-                             leaveOut: { model.toggleLeftOut($0) })
+                             leaveOut: { model.toggleLeftOut($0) },
+                             editRequest: model.renameRequest.map { .film($0) },
+                             editStarted: { model.renameRequest = nil })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
@@ -271,7 +288,11 @@ struct FilmRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title.isEmpty ? item.name : title).lineLimit(2).sidebarTitle()
-                    if !title.isEmpty { Text(item.name).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
+                    if item.files.isCollection {
+                        Text("Made of scenes from the scans").font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    } else if !title.isEmpty {
+                        Text(item.name).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 if flagged > 0 {

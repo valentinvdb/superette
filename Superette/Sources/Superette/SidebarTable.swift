@@ -42,6 +42,9 @@ struct SidebarTable: NSViewRepresentable {
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
     var drop: ([SceneID], String, SceneID?) -> Bool
     var leaveOut: ([SceneID]) -> Void = { _ in }
+    /// A row to start renaming as soon as it is shown (a new film).
+    var editRequest: SidebarRow? = nil
+    var editStarted: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -106,6 +109,14 @@ struct SidebarTable: NSViewRepresentable {
             }
             shownExpanded = parent.expanded
             syncSelection()
+            if let want = parent.editRequest, let i = rows.firstIndex(of: want), editor == nil {
+                parent.editStarted()
+                DispatchQueue.main.async { [weak self] in
+                    self?.table?.scrollRowToVisible(i)
+                    self?.table?.layoutSubtreeIfNeeded()
+                    self?.beginEditing(i)
+                }
+            }
         }
 
         private func refreshCell(_ i: Int) {
@@ -504,7 +515,7 @@ struct FilmHeader: View {
             let seq = o.sequence(of: name)
             let flagged = seq.filter { s in o.films[s.film].map { f in f.index(of: s.start).map(f.flagged.contains) ?? false } ?? false }.count
             FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: seq.count,
-                    flagged: flagged, paused: library.paused, picture: library.thumbnails[name],
+                    flagged: flagged, paused: library.paused, picture: library.thumbnails[name] ?? seq.first.flatMap(model.thumbnail),
                     reviewed: it.outline == nil || seq.isEmpty ? nil : model.isReviewed(name))
         }
     }

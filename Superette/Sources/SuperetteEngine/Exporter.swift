@@ -427,7 +427,9 @@ public enum Exporter {
             let k = (o.films[s.film]?.index(of: s.start) ?? 0)
             if let f = o.films[s.film], case let n = f.recipe.name(of: f.range(k)), !n.isEmpty { return n }
             let film = o.films[s.film]?.recipe.infoText("title") ?? ""
-            return s.film == x ? "Scene \(k + 1)" : "Scene \(k + 1), \(film.isEmpty ? s.film : film)"
+            // a part of one scan (a film split from it): its scenes need no "from"
+            let oneScan = fx.isCollection && Set(seq.map(\.film)).count == 1
+            return s.film == x || oneScan ? "Scene \(k + 1)" : "Scene \(k + 1), \(film.isEmpty ? s.film : film)"
         }
         for s in seq {
             guard let f = o.films[s.film], let k = f.index(of: s.start) else { continue }
@@ -448,7 +450,7 @@ public enum Exporter {
             segs[segs.count - 1].chapters[range.lowerBound] = label(s)
         }
         let own = seq.contains { $0.film == x } ? fx : first
-        return (segs, (own.outputSize[0], own.outputSize[1]), fx.fps)
+        return (segs, (own.outputSize[0], own.outputSize[1]), o.fps(of: x))
     }
 
     /// Frames and duration of a written file (reads packets, no decoding).

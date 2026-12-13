@@ -67,6 +67,15 @@ public struct FilmOutline: Sendable {
 
     public var fps: Double { recipe.fps ?? planFPS }
 
+    /// A film made only of scenes from other scans (`<name>.film.json`): no scan, no scenes of its own.
+    public init(collection name: String, folder: URL, recipe: Recipe) {
+        self.init(name: name, starts: [], frames: 0, recipe: recipe)
+        plan = folder.appendingPathComponent("\(name).plan.json")  // never written: names its export and record
+    }
+
+    /// A film made only of scenes from other scans.
+    public var isCollection: Bool { starts.isEmpty }
+
     /// For tests and tools: a film known only by its scene starts.
     public init(name: String, starts: [Int], frames: Int, recipe: Recipe = Recipe()) {
         self.name = name
@@ -114,13 +123,19 @@ public struct Organiser: Sendable {
     /// Every analysed film in a folder (`*.plan.json` with its recipe).
     public static func load(folder: URL) -> Organiser {
         let fm = FileManager.default
-        let plans = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasSuffix(".plan.json") }
-        return Organiser(plans.compactMap { url in
+        let list = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let plans = list.filter { $0.lastPathComponent.hasSuffix(".plan.json") }
+        let scans: [FilmOutline] = plans.compactMap { url in
             let files = FilmFiles(plan: url)
             guard let plan = try? FilmPlan.load(url) else { return nil }
             return FilmOutline(name: files.name, plan: url, plan: plan, recipe: (try? Recipe.load(files.recipe)) ?? Recipe())
-        })
+        }
+        // films made of the scans' scenes
+        let collections = list.filter { $0.lastPathComponent.hasSuffix(".film.json") }.map { url in
+            FilmOutline(collection: String(url.lastPathComponent.dropLast(".film.json".count)), folder: folder,
+                        recipe: (try? Recipe.load(url)) ?? Recipe())
+        }
+        return Organiser(scans + collections)
     }
 
     private mutating func index() {
@@ -144,6 +159,14 @@ public struct Organiser: Sendable {
     public func owner(of s: SceneID) -> String {
         guard let k = films[s.film]?.index(of: s.start) else { return s.film }
         return owner(s.film, scene: k)
+    }
+
+    /// The film's speed: its own, or for a film made of other scans' scenes, that of its first scene's scan.
+    public func fps(of x: String) -> Double {
+        guard let f = films[x] else { return 18 }
+        if !f.isCollection { return f.fps }
+        if let r = f.recipe.fps { return r }
+        return sequence(of: x).first.flatMap { films[$0.film]?.fps } ?? f.fps
     }
 
     /// The scenes of film `x`, in the order they play.

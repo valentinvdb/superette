@@ -153,6 +153,15 @@ final class Library {
             }
             new.append(Self.state(of: files))
         }
+        // films made of other scans' scenes: `<name>.film.json` in the scans' folders
+        for folder in Set(new.map(\.files.folder)) {
+            let list = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for url in list where url.lastPathComponent.hasSuffix(".film.json") {
+                let files = ScanFiles(collection: String(url.lastPathComponent.dropLast(".film.json".count)), folder: folder)
+                guard seen.insert(files.name).inserted else { continue }
+                new.append(Self.state(of: files))
+            }
+        }
         items = new.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         reorganise()
         startQueue()
@@ -161,6 +170,12 @@ final class Library {
 
     nonisolated static func state(of files: ScanFiles) -> Item {
         var it = Item(files: files)
+        if files.isCollection {
+            it.outline = FilmOutline(collection: files.name, folder: files.folder, recipe: (try? Recipe.load(files.recipe)) ?? Recipe())
+            it.progress = .ready
+            if let rec = ExportRecord.load(forPlan: files.plan), FileManager.default.fileExists(atPath: rec.file) { it.record = rec }
+            return it
+        }
         // a plan made with older scene rules waits to be made again (quick: the analysis is kept)
         guard files.isAnalysed, let plan = try? FilmPlan.load(files.plan), plan.rules == PlanBuilder.rules else { return it }
         let recipe = (try? Recipe.load(files.recipe)) ?? Recipe()
@@ -174,6 +189,33 @@ final class Library {
             it.olderExportChanged = r.map { $0 > o } == true
         }
         return it
+    }
+
+    /// A new film made of scenes (its file is written already).
+    func add(collection files: ScanFiles) {
+        guard item(named: files.name) == nil else { return refresh(files) }
+        items.append(Self.state(of: files))
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        reorganise()
+    }
+
+    /// Takes a film made of scenes out of the list (its file is gone).
+    func remove(collection name: String) {
+        items.removeAll { $0.name == name && $0.files.isCollection }
+        reorganise()
+    }
+
+    /// A name no film in the library or in `folder` has yet (also usable as a file name).
+    func freeName(_ wanted: String, in folder: URL) -> String {
+        let base = FilmFiles.fileName(wanted.trimmingCharacters(in: .whitespacesAndNewlines))
+        let fm = FileManager.default
+        func taken(_ n: String) -> Bool {
+            item(named: n) != nil || ["film.json", "recipe.json", "plan.json"].contains { fm.fileExists(atPath: folder.appendingPathComponent("\(n).\($0)").path) }
+        }
+        if !taken(base) { return base }
+        var i = 2
+        while taken("\(base) \(i)") { i += 1 }
+        return "\(base) \(i)"
     }
 
     func refresh(_ files: ScanFiles) {
@@ -200,7 +242,7 @@ final class Library {
     private func startThumbnails() {
         guard thumbTask == nil else { return }
         thumbTask = Task {
-            while let it = items.first(where: { $0.outline != nil && !thumbsDone.contains($0.name) }) {
+            while let it = items.first(where: { $0.outline != nil && !$0.files.isCollection && !thumbsDone.contains($0.name) }) {
                 thumbsDone.insert(it.name)
                 let files = it.files
                 if let img = await Task.detached(priority: .utility, operation: { await Self.thumbnail(files) }).value {
@@ -228,7 +270,8 @@ final class Library {
 
     /// Makes the scene pictures of these films' scans, in the background.
     func requestSceneThumbs(_ films: [String]) {
-        for f in films where !sceneThumbsDone.contains(f) && !sceneThumbQueue.contains(f) && item(named: f)?.outline != nil {
+        for f in films where !sceneThumbsDone.contains(f) && !sceneThumbQueue.contains(f) && item(named: f)?.outline != nil
+            && item(named: f)?.files.isCollection == false {
             sceneThumbQueue.append(f)
         }
         guard sceneThumbTask == nil, !sceneThumbQueue.isEmpty else { return }

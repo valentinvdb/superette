@@ -377,7 +377,7 @@ final class FilmModel {
     /// Opens a film from the list: its first scene (which may come from another scan).
     func openFilm(_ name: String) {
         if let s = organiser().sequence(of: name).first { return open(scene: s) }
-        if let it = library.item(named: name) { open(it.files.scan) }
+        if let it = library.item(named: name), !it.files.isCollection { open(it.files.scan) }
     }
 
     @ObservationIgnored private var pendingStart: Int?
@@ -425,6 +425,72 @@ final class FilmModel {
     }
 
     func sendHome(_ s: SceneID) { organise { $0.sendHome(s) } }
+
+    // MARK: films made of scenes
+
+    /// A film with no scan of its own, made of scenes from the scans.
+    func isCollection(_ name: String) -> Bool { library.item(named: name)?.files.isCollection == true }
+
+    /// A film the list should start renaming (a new one); the list clears it.
+    var renameRequest: String?
+
+    /// Makes a new film titled `title` and moves `scenes` into it, in this order.
+    /// Its file goes next to the first scene's scan's files.
+    @discardableResult
+    func newFilm(title: String, scenes: [SceneID]) -> String? {
+        guard let first = scenes.first, let home = library.item(named: first.film) ?? library.item(named: organiser().owner(of: first)) else { return nil }
+        let folder = home.files.folder
+        let name = library.freeName(title, in: folder)
+        let files = ScanFiles(collection: name, folder: folder)
+        var r = Recipe()
+        r.setInfo("title", title)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try r.save(files.recipe, keepEmpty: true)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+        library.add(collection: files)
+        moveScenes(scenes, to: name)
+        renameRequest = name
+        return name
+    }
+
+    /// Starts a new film at scene `s`: it and every scene after it in its film move there.
+    func splitFilm(at s: SceneID) {
+        let o = organiser()
+        let film = o.owner(of: s)
+        let seq = o.sequence(of: film)
+        guard let i = seq.firstIndex(of: s), i > 0 else { return }
+        let base = { let t = title(of: film); return t.isEmpty ? film : t }()
+        // "<film> (part 2)", or the next part number when the film was split before
+        var n = 2
+        while library.items.contains(where: { title(of: $0.name) == "\(base) (part \(n))" || $0.name == "\(base) (part \(n))" }) { n += 1 }
+        newFilm(title: "\(base) (part \(n))", scenes: Array(seq[i...]))
+    }
+
+    /// A new film's default title, free in the list.
+    func untitledFilm() -> String {
+        var t = "Untitled film", n = 2
+        while library.items.contains(where: { title(of: $0.name) == t || $0.name == t }) {
+            t = "Untitled film \(n)"
+            n += 1
+        }
+        return t
+    }
+
+    /// Deletes a film made of scenes: its scenes go back to their scans, its file to the Trash.
+    func deleteFilm(_ name: String) {
+        guard let it = library.item(named: name), it.files.isCollection else { return }
+        let scenes = organiser().sequence(of: name)
+        if !scenes.isEmpty { organise { o in for s in scenes { o.sendHome(s) } } }
+        let fm = FileManager.default
+        for url in [it.files.recipe, ExportRecord.url(forPlan: it.files.plan)] where fm.fileExists(atPath: url.path) {
+            try? fm.trashItem(at: url, resultingItemURL: nil)
+        }
+        library.remove(collection: name)
+    }
 
     /// The scene's frames in its own scan, and that scan's recipe.
     private func sceneRange(_ s: SceneID) -> (Range<Int>, Recipe)? {
@@ -763,7 +829,7 @@ final class FilmModel {
                 committed = r
                 apply(scenes: nil)
             } else if let it = library.item(named: name) {
-                do { try r.save(it.files.recipe) } catch { self.error = error.localizedDescription }
+                do { try r.save(it.files.recipe, keepEmpty: it.files.isCollection) } catch { self.error = error.localizedDescription }
                 library.refresh(it.files)
             }
         }
@@ -936,7 +1002,7 @@ final class FilmModel {
 
     func defaultExportURL() -> URL? {
         guard let name = outputFilm, let planURL = outputPlanURL else { return nil }
-        let fps = name == openName ? self.fps : organiser().films[name]?.fps ?? self.fps
+        let fps = name == openName ? self.fps : organiser().fps(of: name)
         let title = organiser().films[name]?.recipe.infoText("title")
         return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension, title: title)
     }

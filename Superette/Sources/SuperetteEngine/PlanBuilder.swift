@@ -480,7 +480,15 @@ public struct ScanFiles: Sendable {
 
     public var analysis: URL { folder.appendingPathComponent("\(name).analysis") }
     public var plan: URL { folder.appendingPathComponent("\(name).plan.json") }
-    public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
+    /// A film made of other scans' scenes keeps its settings in `<name>.film.json`.
+    public var recipe: URL { folder.appendingPathComponent(isCollection ? "\(name).film.json" : "\(name).recipe.json") }
+
+    /// A film made only of scenes from other scans: `scan` is `<folder>/<name>.film`, which isn't a file.
+    public var isCollection: Bool { scan.pathExtension == "film" }
+
+    public init(collection name: String, folder: URL) {
+        self.init(scan: folder.appendingPathComponent("\(name).film"), folder: folder)
+    }
 
     /// The exported film, as the Python tool names it: `<name>_18fps.mp4`.
     public func output(fps: Double, ext: String = "mp4", title: String? = nil) -> URL {

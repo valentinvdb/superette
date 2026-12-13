@@ -164,6 +164,29 @@ if command == "analyse" || command == "plan" {
     exit(0)
 }
 
+// a film made of scenes from the scans (`<name>.film.json`): exported as organised
+if command == "export", planURL.lastPathComponent.hasSuffix(".film.json") {
+    do {
+        let folder = planURL.deletingLastPathComponent()
+        let name = String(planURL.lastPathComponent.dropLast(".film.json".count))
+        let o = Organiser.load(folder: folder)
+        guard let f = o.films[name] else { fail("\(name): not found") }
+        guard let preset = ExportPreset(rawValue: presetArg ?? "highQuality") else { fail("unknown preset \(presetArg!)") }
+        let rate = rateArg.flatMap(Double.init)
+        let (segs, size, fps) = try await Exporter.segments(of: name, organiser: o)
+        let files = FilmFiles(plan: f.plan)
+        let out = outArg.map { URL(fileURLWithPath: $0) } ?? files.output(fps: rate ?? fps, ext: preset.fileExtension, title: f.recipe.infoText("title"))
+        print("\(name): \(o.sequence(of: name).count) scenes from \(Set(o.sequence(of: name).map(\.film)).sorted().joined(separator: ", "))")
+        let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
+                                          info: FilmInfo(recipe: f.recipe, name: name)) { _, _ in }
+        try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: o.exportHash(name)).save(forPlan: f.plan)
+        print(String(format: "checked: %d frames, %.1fs -> %@", r.frames, r.duration, r.url.path))
+    } catch {
+        fail("\(error.localizedDescription) \((error as NSError).userInfo)")
+    }
+    exit(0)
+}
+
 do {
     let film = try await Film(plan: planURL)
     switch command {

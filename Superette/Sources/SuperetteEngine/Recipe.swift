@@ -201,11 +201,12 @@ public struct Recipe: Codable, Sendable, Equatable {
         dismiss = d.isEmpty ? nil : d
     }
 
-    public func save(_ url: URL) throws {
+    /// `keepEmpty`: write the file even with nothing in it (a film made of scenes is its file).
+    public func save(_ url: URL, keepEmpty: Bool = false) throws {
         let r = normalized()
         // unchanged: leave the file (and its date, which tells whether a film changed since export) alone
         if let old = try? Recipe.load(url), old.normalized() == r, FileManager.default.fileExists(atPath: url.path) { return }
-        if r == Recipe() {
+        if r == Recipe(), !keepEmpty {
             try? FileManager.default.removeItem(at: url)
             return
         }
