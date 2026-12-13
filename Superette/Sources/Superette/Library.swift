@@ -17,17 +17,49 @@ final class Library {
         case ready  // analysed, not exported
         case exported
         case changed  // edited since it was exported
+        case empty  // every scene was moved to other films
         case failed(String)
     }
 
     struct Item: Identifiable {
         let files: ScanFiles
-        var status: Status = .waiting
-        var scenes = 0
-        var flagged = 0
+        /// Waiting, analysing, failed, or ready (whether it is exported comes from `status(_:)`).
+        var progress: Status = .waiting
+        var outline: FilmOutline?
+        var record: ExportRecord?
+        /// Exported by the Python tool (no record): whether the recipe is newer than that file.
+        var olderExportChanged: Bool?
         var id: String { files.scan.path }
         var name: String { files.name }
     }
+
+    /// Which film every scene goes to, and in what order (from the films' recipes).
+    private(set) var organiser = Organiser([])
+
+    private func reorganise() {
+        organiser = Organiser(items.compactMap(\.outline))
+        organiserVersion += 1
+    }
+
+    @ObservationIgnored private(set) var organiserVersion = 0
+
+    /// The film's state, its scenes counted as they are organised.
+    func status(_ it: Item) -> Status {
+        guard it.progress == .ready else { return it.progress }
+        if organiser.sequence(of: it.name).isEmpty { return .empty }
+        if let rec = it.record { return rec.recipeHash == organiser.exportHash(it.name) ? .exported : .changed }
+        if let c = it.olderExportChanged { return c ? .changed : .exported }
+        return .ready
+    }
+
+    func scenes(_ it: Item) -> [SceneID] { organiser.sequence(of: it.name) }
+
+    /// Scenes to review in the film (as organised).
+    func flagged(_ it: Item) -> Int {
+        scenes(it).filter { s in organiser.films[s.film].map { f in f.index(of: s.start).map(f.flagged.contains) ?? false } ?? false }.count
+    }
+
+    func item(named name: String) -> Item? { items.first { $0.name == name } }
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", review = "Review", notExported = "Not exported"
@@ -64,12 +96,12 @@ final class Library {
     var shown: [Item] {
         switch filter {
         case .all: items
-        case .review: items.filter { $0.flagged > 0 }
-        case .notExported: items.filter { $0.status != .exported }
+        case .review: items.filter { flagged($0) > 0 }
+        case .notExported: items.filter { status($0) != .exported && status($0) != .empty }
         }
     }
 
-    var reviewCount: Int { items.filter { $0.flagged > 0 }.count }
+    var reviewCount: Int { items.filter { flagged($0) > 0 }.count }
 
     func item(scan: URL) -> Item? { items.first { $0.files.scan.standardizedFileURL == scan.standardizedFileURL } }
 
@@ -100,13 +132,14 @@ final class Library {
             let files = ScanFiles(scan: scan, folder: ScanFiles.defaultFolder(for: scan))
             // the same film twice (e.g. the scan and an 18 fps conversion): keep the first
             guard seen.insert(files.name).inserted else { continue }
-            if let old = items.first(where: { $0.id == scan.path }), case .analysing = old.status {
+            if let old = items.first(where: { $0.id == scan.path }), case .analysing = old.progress {
                 new.append(old)
                 continue
             }
             new.append(Self.state(of: files))
         }
         items = new.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        reorganise()
         startQueue()
         startThumbnails()
     }
@@ -115,23 +148,24 @@ final class Library {
         var it = Item(files: files)
         guard files.isAnalysed, let plan = try? FilmPlan.load(files.plan) else { return it }
         let recipe = (try? Recipe.load(files.recipe)) ?? Recipe()
-        it.scenes = plan.scenes.count
-        it.flagged = plan.scenes.filter { !$0.flags.isEmpty }.count
-        it.status = .ready
+        it.outline = FilmOutline(name: files.name, plan: files.plan, plan: plan, recipe: recipe)
+        it.progress = .ready
         let fm = FileManager.default
         if let rec = ExportRecord.load(forPlan: files.plan), fm.fileExists(atPath: rec.file) {
-            it.status = rec.recipeHash == recipe.contentHash ? .exported : .changed
+            it.record = rec
         } else if let (_, o) = files.latestOutput() {  // exported by the Python tool: compare dates
             let r = (try? fm.attributesOfItem(atPath: files.recipe.path))?[.modificationDate] as? Date
-            it.status = r.map { $0 > o } == true ? .changed : .exported
+            it.olderExportChanged = r.map { $0 > o } == true
         }
         return it
     }
 
     func refresh(_ files: ScanFiles) {
         guard let i = items.firstIndex(where: { $0.id == files.scan.path }) else { return }
-        if case .analysing = items[i].status, inFlight[files.name] != nil { return }
+        if case .analysing = items[i].progress, inFlight[files.name] != nil { return }
         items[i] = Self.state(of: files)
+        reorganise()
+        dropSceneThumbs(files.name)
         startThumbnails()
     }
 
@@ -142,7 +176,7 @@ final class Library {
     @ObservationIgnored private var thumbTask: Task<Void, Never>?
     @ObservationIgnored private var thumbsDone = Set<String>()
 
-    static let thumbFolder: URL = {
+    nonisolated static let thumbFolder: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("io.github.valentinvdb.superette/films", isDirectory: true)
     }()
@@ -150,7 +184,7 @@ final class Library {
     private func startThumbnails() {
         guard thumbTask == nil else { return }
         thumbTask = Task {
-            while let it = items.first(where: { $0.scenes > 0 && !thumbsDone.contains($0.name) }) {
+            while let it = items.first(where: { $0.outline != nil && !thumbsDone.contains($0.name) }) {
                 thumbsDone.insert(it.name)
                 let files = it.files
                 if let img = await Task.detached(priority: .utility, operation: { await Self.thumbnail(files) }).value {
@@ -166,6 +200,69 @@ final class Library {
         try? FileManager.default.removeItem(at: Self.thumbFolder.appendingPathComponent("\(files.name).jpg"))
         thumbsDone.remove(files.name)
         startThumbnails()
+    }
+
+    // MARK: scene pictures
+
+    /// One picture per scene of films that are not open (the open one has its own, live).
+    private(set) var sceneThumbs: [SceneID: NSImage] = [:]
+    @ObservationIgnored private var sceneThumbsDone = Set<String>()
+    @ObservationIgnored private var sceneThumbQueue: [String] = []
+    @ObservationIgnored private var sceneThumbTask: Task<Void, Never>?
+
+    /// Makes the scene pictures of these films' scans, in the background.
+    func requestSceneThumbs(_ films: [String]) {
+        for f in films where !sceneThumbsDone.contains(f) && !sceneThumbQueue.contains(f) && item(named: f)?.outline != nil {
+            sceneThumbQueue.append(f)
+        }
+        guard sceneThumbTask == nil, !sceneThumbQueue.isEmpty else { return }
+        sceneThumbTask = Task {
+            while !sceneThumbQueue.isEmpty {
+                let name = sceneThumbQueue.removeFirst()
+                guard let files = item(named: name)?.files else { continue }
+                sceneThumbsDone.insert(name)
+                let pics = await Task.detached(priority: .utility) { await Self.sceneThumbnails(files) }.value
+                for (start, img) in pics { sceneThumbs[SceneID(film: name, start: start)] = img }
+            }
+            sceneThumbTask = nil
+        }
+    }
+
+    private func dropSceneThumbs(_ name: String) {
+        guard sceneThumbsDone.remove(name) != nil else { return }
+        sceneThumbs = sceneThumbs.filter { $0.key.film != name }
+        requestSceneThumbs([name])
+    }
+
+    nonisolated static func sceneThumbnails(_ files: ScanFiles) async -> [(Int, NSImage)] {
+        let fm = FileManager.default
+        func date(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
+        guard let plan = try? FilmPlan.load(files.plan), let recipe = try? Recipe.load(files.recipe) else { return [] }
+        let folder = thumbFolder.appendingPathComponent(files.name, isDirectory: true)
+        let newest = [date(files.plan), date(files.recipe)].compactMap { $0 }.max() ?? .distantPast
+        var out: [(Int, NSImage)] = []
+        var renderer: Renderer?, source: FrameSource?
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for k in plan.scenes.indices {
+            let r = plan.range(ofScene: k), i = (r.lowerBound + r.upperBound - 1) / 2
+            let url = folder.appendingPathComponent("\(r.lowerBound).jpg")
+            if let t = date(url), t > newest, let img = NSImage(contentsOf: url) {
+                out.append((r.lowerBound, img))
+                continue
+            }
+            if renderer == nil {
+                renderer = try? Renderer(plan: plan)
+                source = try? await FrameSource(url: plan.sourceURL)
+            }
+            guard let renderer, let source, (try? renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan))) != nil,
+                  let pb = try? source.frame(i), let cg = try? renderer.thumbnail(source: pb, frame: i, width: 160) else { continue }
+            if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+                CGImageDestinationFinalize(dest)
+            }
+            out.append((r.lowerBound, NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))))
+        }
+        return out
     }
 
     nonisolated static func thumbnail(_ files: ScanFiles) async -> NSImage? {
@@ -221,19 +318,19 @@ final class Library {
     private func update(_ name: String, _ f: Double, _ what: String) {
         guard inFlight[name] != nil else { return }  // a late callback after the end
         analysing[name] = (f, what)
-        if let i = items.firstIndex(where: { $0.name == name }) { items[i].status = .analysing(f) }
+        if let i = items.firstIndex(where: { $0.name == name }) { items[i].progress = .analysing(f) }
     }
 
     private func setStatus(_ files: ScanFiles, _ s: Status) {
         guard let i = items.firstIndex(where: { $0.id == files.scan.path }) else { return }
-        items[i].status = s
+        items[i].progress = s
     }
 
     /// Analyses the films that need it, one after another (each uses all cores).
     private func startQueue() {
         guard queueTask == nil, !paused else { return }
         queueTask = Task {
-            while !paused, let next = items.first(where: { $0.status == .waiting && !skipped.contains($0.name) }) {
+            while !paused, let next = items.first(where: { $0.progress == .waiting && !skipped.contains($0.name) }) {
                 _ = await prepare(next.files).result
             }
             queueTask = nil
@@ -250,12 +347,13 @@ final class Library {
     var isExporting: Bool { batchTask != nil }
 
     /// Films that are ready but not (or no longer) exported.
-    var toExport: [Item] { items.filter { $0.status == .ready || $0.status == .changed } }
+    var toExport: [Item] { items.filter { status($0) == .ready || status($0) == .changed } }
 
     /// Exports every film not yet exported (or changed since), next to its plan, one after another.
     func exportAll(preset: ExportPreset = .highQuality, rate: Double? = nil) {
         guard batchTask == nil else { return }
         let films = toExport.map(\.files)
+        let organiser = self.organiser
         guard !films.isEmpty else { return }
         batchMessage = nil
         // ask once, so the end of a long batch can be announced
@@ -266,19 +364,15 @@ final class Library {
                 if Task.isCancelled { break }
                 batchProgress = (n + 1, films.count, 0)
                 let work = Task.detached(priority: .utility) { () throws -> Void in
-                    let plan = try FilmPlan.load(files.plan)
-                    let recipe = try Recipe.load(files.recipe)
-                    let source = try await FrameSource(url: plan.sourceURL)
-                    let renderer = try Renderer(plan: plan)
-                    for k in plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: plan)) }
-                    let fps = recipe.fps ?? plan.fps
+                    let recipe = organiser.films[files.name]?.recipe ?? Recipe()
+                    let (segs, size, fps) = try await Exporter.segments(of: files.name, organiser: organiser)
                     let out = files.output(fps: rate ?? fps, ext: preset.fileExtension)
-                    let r = try await Exporter.export(renderer: renderer, source: source, to: out, preset: preset,
-                                                  fps: fps, outputFPS: rate, kept: recipe.keptFrames(of: plan),
-                                                  info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
+                    let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
+                                                      info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }
                     }
-                    try ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, recipe: recipe).save(forPlan: files.plan)
+                    try ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: organiser.exportHash(files.name))
+                        .save(forPlan: files.plan)
                 }
                 do {
                     try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }

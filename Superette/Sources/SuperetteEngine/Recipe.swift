@@ -105,6 +105,10 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var keep: [Int]?
     /// Also leave out these frames: inclusive [first, last] pairs.
     public var remove: [[Int]]?
+    /// The film's scenes in playing order, its own and those other films gave it (see `Organiser`).
+    public var order: [SceneRef]?
+    /// Scenes of this scan that belong to another film: anchor frame -> film name.
+    public var give: [String: String]?
 
     public init() {}
 
@@ -137,7 +141,7 @@ public struct Recipe: Codable, Sendable, Equatable {
 
     /// Writes atomically; removes the file when nothing is left in it.
     /// Without empty entries and neutral values.
-    func normalized() -> Recipe {
+    public func normalized() -> Recipe {
         var r = self
         r.look = r.look.map { $0.normalized() }.flatMap { $0.isEmpty ? nil : $0 }
         r.scenes = r.scenes?.compactMapValues { let o = $0.normalized(); return o.isEmpty ? nil : o }
@@ -145,6 +149,8 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.dismiss?.isEmpty == true { r.dismiss = nil }
         if r.keep?.isEmpty == true { r.keep = nil }
         if r.remove?.isEmpty == true { r.remove = nil }
+        if r.order?.isEmpty == true { r.order = nil }
+        if r.give?.isEmpty == true { r.give = nil }
         return r
     }
 

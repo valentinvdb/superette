@@ -95,16 +95,19 @@ final class FilmModel {
                 film = f
                 recipe = f.recipe
                 committed = f.recipe
-                undoStack = []
-                redoStack = []
+                lastEdit = .distantPast
                 shown = nil
                 thumbnails = [:]
                 frame = min(frame, f.plan.frames - 1)
+                if let s = pendingStart {
+                    pendingStart = nil
+                    frame = min(max(s, 0), f.plan.frames - 1)
+                }
                 requestFrame()
                 refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
-                if goToFlagAfterOpen {
-                    goToFlagAfterOpen = false
-                    if let k = f.plan.scenes.indices.first(where: { !flags($0).isEmpty }) { goToScene(k) }
+                if playAfterOpen {
+                    playAfterOpen = false
+                    play()
                 }
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
             } catch {
@@ -232,58 +235,213 @@ final class FilmModel {
         frame = plan.scenes[k].start
     }
 
-    /// The next scene to review: in this film, then in the next film of the library that has any.
+    /// The next scene to review, in the films' order (their scenes as organised).
     func nextFlagged() {
-        guard let plan else { return }
-        for k in scene + 1 ..< plan.scenes.count where !flags(k).isEmpty { return goToScene(k) }
-        let films = library.shown
-        let here = films.firstIndex { $0.files.scan == currentScan } ?? -1
-        for d in 1 ... max(films.count, 1) {
-            guard !films.isEmpty else { break }
-            let it = films[(here + d + films.count) % films.count]
-            guard it.flagged > 0 else { continue }
-            if it.files.scan == currentScan { break }
-            goToFlagAfterOpen = true
-            return open(it.files.scan)
+        guard let here = currentScene else { return }
+        let o = organiser()
+        var all: [SceneID] = []
+        for it in library.shown { all += o.sequence(of: it.name) }
+        if !all.contains(here) { all = o.sequence(of: o.owner(of: here)) + all }
+        guard let i = all.firstIndex(of: here) else { return }
+        for d in 1 ..< max(all.count, 1) {
+            let s = all[(i + d) % all.count]
+            if isFlagged(s, in: o) { return open(scene: s) }
         }
-        // nothing elsewhere: back to the first one in this film
-        if let k = plan.scenes.indices.first(where: { !flags($0).isEmpty }), k != scene { goToScene(k) }
     }
 
-    @ObservationIgnored private var goToFlagAfterOpen = false
+    private func isFlagged(_ s: SceneID, in o: Organiser) -> Bool {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) { return !flags(k).isEmpty }
+        guard let f = o.films[s.film], let k = f.index(of: s.start) else { return false }
+        return f.flagged.contains(k)
+    }
+
+    /// The scene before or after this one in its film's order (which may be in another scan).
+    func stepScene(_ d: Int) {
+        guard let here = currentScene else { return }
+        let o = organiser()
+        let seq = o.sequence(of: o.owner(of: here))
+        guard let i = seq.firstIndex(of: here), seq.indices.contains(i + d) else { return }
+        open(scene: seq[i + d])
+    }
+
+    // MARK: scenes in films
+
+    struct SceneInfo {
+        var removed = false
+        var adjusted = false
+        var flagged = false
+        var duration = ""
+    }
+
+    /// What a scene row shows: live for the open film, from the library for the others.
+    func sceneInfo(_ s: SceneID) -> SceneInfo {
+        var i = SceneInfo()
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
+            i.removed = isRemoved(k)
+            i.adjusted = isAdjusted(k)
+            i.flagged = !flags(k).isEmpty
+            i.duration = timecode(plan.range(ofScene: k).count, fps: fps)
+        } else if let f = organiser().films[s.film], let k = f.index(of: s.start) {
+            i.removed = f.removed.contains(k)
+            i.adjusted = f.adjusted.contains(k)
+            i.flagged = f.flagged.contains(k)
+            i.duration = timecode(f.range(k).count, fps: f.fps)
+        }
+        return i
+    }
+
+    func thumbnail(_ s: SceneID) -> NSImage? {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) { return thumbnails[k] }
+        return library.sceneThumbs[s]
+    }
+
+    /// Name of the open film's scan.
+    var openName: String? { film?.files.name }
+
+    /// The scene on screen.
+    var currentScene: SceneID? {
+        guard let openName, let plan else { return nil }
+        return SceneID(film: openName, start: plan.scenes[scene].start)
+    }
+
+    /// The film the scene on screen belongs to (where it is exported).
+    var outputFilm: String? {
+        guard let s = currentScene else { return nil }
+        return organiser().owner(of: s)
+    }
+
+    /// The library's organisation with this film as it is in memory (its newest recipe and plan).
+    func organiser() -> Organiser {
+        let key = OrganiserKey(library: library.organiserVersion, film: openName, plan: planVersion, recipe: recipe)
+        if let (k, o) = organiserCache, k == key { return o }
+        let o = buildOrganiser()
+        organiserCache = (key, o)
+        return o
+    }
+
+    private struct OrganiserKey: Equatable {
+        var library: Int
+        var film: String?
+        var plan: Int
+        var recipe: Recipe
+    }
+
+    @ObservationIgnored private var organiserCache: (OrganiserKey, Organiser)?
+
+    private func buildOrganiser() -> Organiser {
+        var outlines = library.items.compactMap(\.outline).filter { $0.name != openName }
+        if let film, let plan {
+            outlines.append(FilmOutline(name: film.files.name, plan: film.files.plan, plan: plan, recipe: recipe))
+        }
+        return Organiser(outlines)
+    }
+
+    /// Shows scene `s`, opening its scan if needed.
+    func open(scene s: SceneID, play: Bool = false) {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
+            goToScene(k)
+            if play { self.play() }
+            return
+        }
+        guard let it = library.item(named: s.film) else { return }
+        pendingStart = s.start
+        playAfterOpen = play
+        if it.outline != nil { openedScan = it.files.scan; loadPlan(it.files.plan) } else { open(it.files.scan) }
+    }
+
+    /// Opens a film from the list: its first scene (which may come from another scan).
+    func openFilm(_ name: String) {
+        if let s = organiser().sequence(of: name).first { return open(scene: s) }
+        if let it = library.item(named: name) { open(it.files.scan) }
+    }
+
+    @ObservationIgnored private var pendingStart: Int?
+    @ObservationIgnored private var playAfterOpen = false
+
+    func recipeURL(_ name: String) -> URL? {
+        name == openName ? film?.files.recipe : library.item(named: name)?.files.recipe
+    }
+
+    /// Applies an organisation change: the recipes it touched, as one undo step.
+    func organise(_ change: (inout Organiser) -> Void) {
+        let old = organiser()
+        var new = old
+        change(&new)
+        commit(new.changes(from: old), old: old)
+    }
+
+    private func commit(_ changes: [String: Recipe], old: Organiser) {
+        guard !changes.isEmpty else { return }
+        var before: [String: Recipe] = [:]
+        for name in changes.keys { before[name] = name == openName ? committed : old.films[name]?.recipe }
+        undoStack.append(Snapshot(recipes: before))
+        redoStack = []
+        lastEdit = .distantPast
+        restore(Snapshot(recipes: changes))
+    }
+
+    func moveScenes(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
+        organise { $0.move(scenes, to: x, before: before) }
+    }
+
+    func mergeFilm(_ a: String, into x: String) { organise { $0.merge(a, into: x) } }
+
+    func sendHome(_ s: SceneID) { organise { $0.sendHome(s) } }
 
     // MARK: playback
 
     func togglePlay() { isPlaying ? stop() : play() }
 
+    /// Plays from the current frame in the film's order: the scenes that follow in this
+    /// scan play on; a scene from another scan opens that scan and playback goes on there.
     func play() {
-        guard let film, let plan, !isPlaying else { return }
-        let range = loopScene ? plan.range(ofScene: scene) : 0 ..< plan.frames
+        guard let film, let plan, let here = currentScene, !isPlaying else { return }
+        var ranges: [Range<Int>] = []
+        var next: SceneID?
+        if loopScene {
+            ranges = [plan.range(ofScene: scene)]
+        } else {
+            let seq = organiser().sequence(of: outputFilm ?? here.film)
+            var i = seq.firstIndex(of: here) ?? 0
+            while i < seq.count, seq[i].film == here.film, let k = plan.scenes.firstIndex(where: { $0.start == seq[i].start }) {
+                ranges.append(plan.range(ofScene: k))
+                i += 1
+            }
+            if i < seq.count { next = seq[i] }
+            if ranges.isEmpty { ranges = [plan.range(ofScene: scene)] }
+        }
         var first = frame
-        if !range.contains(first) || first == range.upperBound - 1 { first = range.lowerBound }
+        if !ranges[0].contains(first) || (ranges.count == 1 && first == ranges[0].upperBound - 1) { first = ranges[0].lowerBound }
+        ranges[0] = first ..< ranges[0].upperBound
         isPlaying = true
-        let fps = self.fps, loop = loopScene, kept = recipe.keptFrames(of: plan)
+        let fps = self.fps, loop = loopScene, kept = recipe.keptFrames(of: plan), whole = plan.range(ofScene: scene)
         playTask = Task.detached(priority: .userInitiated) {
-            var from = first
+            let clock = ContinuousClock()
             repeat {
-                guard let reader = try? film.source.reader(from: from, to: range.upperBound - 1) else { break }
-                let clock = ContinuousClock(), t0 = clock.now
+                let t0 = clock.now
                 var shownCount = 0
-                while let (i, pb) = reader.next() {
-                    if Task.isCancelled { return }
-                    if !kept[i], !(range.count < plan.frames && !kept[range.lowerBound]) { continue }  // left out
-                    try? await Task.sleep(until: t0 + .seconds(Double(shownCount) / fps), clock: clock)
-                    shownCount += 1
-                    if Task.isCancelled { return }
-                    await MainActor.run {
-                        self.shown = (i, pb)
-                        self.frame = i
-                        self.redraw()
+                for range in ranges {
+                    guard let reader = try? film.source.reader(from: range.lowerBound, to: range.upperBound - 1) else { continue }
+                    while let (i, pb) = reader.next() {
+                        if Task.isCancelled { return }
+                        if !kept[i], !(loop && !kept[range.lowerBound]) { if i == range.upperBound - 1 { break }; continue }  // left out
+                        try? await Task.sleep(until: t0 + .seconds(Double(shownCount) / fps), clock: clock)
+                        shownCount += 1
+                        if Task.isCancelled { return }
+                        await MainActor.run {
+                            self.shown = (i, pb)
+                            self.frame = i
+                            self.redraw()
+                        }
+                        if i == range.upperBound - 1 { break }
                     }
                 }
-                from = range.lowerBound
+                if loop { ranges = [whole] }
             } while loop && !Task.isCancelled
-            await MainActor.run { self.isPlaying = false }
+            await MainActor.run {
+                self.isPlaying = false
+                if let next, !Task.isCancelled { self.open(scene: next, play: true) }
+            }
         }
     }
 
@@ -373,7 +531,10 @@ final class FilmModel {
     /// Scene `k` can be joined with the one before (neither is left-out blank film).
     func canJoin(_ k: Int? = nil) -> Bool {
         let k = k ?? scene
-        return canReplan && k > 0 && !isRemoved(k) && !isRemoved(k - 1) && !isBlank(k) && !isBlank(k - 1)
+        guard canReplan, k > 0, !isRemoved(k), !isRemoved(k - 1), !isBlank(k), !isBlank(k - 1), let openName else { return false }
+        // both in the same film
+        let o = organiser()
+        return o.owner(openName, scene: k) == o.owner(openName, scene: k - 1)
     }
 
     /// New scene from the current frame on (a cut the analysis found within 5 frames moves here).
@@ -388,8 +549,16 @@ final class FilmModel {
         }
         c.remove = remove.isEmpty ? nil : remove.sorted()
         if c.add?.isEmpty == true { c.add = nil }
-        recipe.cuts = c.add == nil && c.remove == nil ? nil : c
-        changed(scenes: [])
+        // the new scene goes where the scene it comes from goes (its film, its place)
+        let old = organiser()
+        var new = old
+        let r = plan!.range(ofScene: scene), name = openName!
+        new.didSplit(name, scene: r, at: f)
+        var changes = new.changes(from: old)
+        var mine = changes[name] ?? recipe
+        mine.cuts = c.add == nil && c.remove == nil ? nil : c
+        changes[name] = mine
+        commit(changes, old: old)
     }
 
     /// Removes the cut at the start of scene `k`.
@@ -407,9 +576,14 @@ final class FilmModel {
 
     // MARK: undo
 
-    /// Recipe states before earlier edits; edits less than a second apart (a slider drag) are one step.
-    private(set) var undoStack: [Recipe] = []
-    private(set) var redoStack: [Recipe] = []
+    /// Recipes as they were before an edit, by film name (moving scenes touches several films).
+    struct Snapshot {
+        var recipes: [String: Recipe]
+    }
+
+    /// States before earlier edits; edits less than a second apart (a slider drag) are one step.
+    private(set) var undoStack: [Snapshot] = []
+    private(set) var redoStack: [Snapshot] = []
     @ObservationIgnored private var committed = Recipe()
     @ObservationIgnored private var lastEdit = Date.distantPast
 
@@ -417,22 +591,38 @@ final class FilmModel {
     var canRedo: Bool { !redoStack.isEmpty }
 
     func undo() {
-        guard let r = undoStack.popLast() else { return }
-        redoStack.append(recipe)
-        restore(r)
+        guard let s = undoStack.popLast() else { return }
+        redoStack.append(current(s))
+        restore(s)
     }
 
     func redo() {
-        guard let r = redoStack.popLast() else { return }
-        undoStack.append(recipe)
-        restore(r)
+        guard let s = redoStack.popLast() else { return }
+        undoStack.append(current(s))
+        restore(s)
     }
 
-    private func restore(_ r: Recipe) {
-        recipe = r
-        committed = r
+    /// The recipes of the same films as they are now.
+    private func current(_ s: Snapshot) -> Snapshot {
+        var r: [String: Recipe] = [:]
+        for name in s.recipes.keys {
+            r[name] = name == openName ? recipe : recipeURL(name).flatMap { try? Recipe.load($0) } ?? Recipe()
+        }
+        return Snapshot(recipes: r)
+    }
+
+    private func restore(_ s: Snapshot) {
         lastEdit = .distantPast
-        apply(scenes: nil)
+        for (name, r) in s.recipes {
+            if name == openName {
+                recipe = r
+                committed = r
+                apply(scenes: nil)
+            } else if let it = library.item(named: name) {
+                do { try r.save(it.files.recipe) } catch { self.error = error.localizedDescription }
+                library.refresh(it.files)
+            }
+        }
     }
 
     // MARK: film info
@@ -496,7 +686,7 @@ final class FilmModel {
     private func changed(scenes: [Int]?) {
         let now = Date()
         if recipe != committed {
-            if now.timeIntervalSince(lastEdit) > 1 { undoStack.append(committed) }
+            if now.timeIntervalSince(lastEdit) > 1, let openName { undoStack.append(Snapshot(recipes: [openName: committed])) }
             redoStack = []
             committed = recipe
         }
@@ -565,23 +755,23 @@ final class FilmModel {
     var isExporting: Bool { exportTask != nil }
 
     func export(to url: URL) {
-        guard let film, exportTask == nil else { return }
+        guard let name = outputFilm, let planURL = outputPlanURL, exportTask == nil else { return }
         saveNow()
         exportProgress = 0
         exportMessage = "Exporting \(url.lastPathComponent)…"
-        let fps = self.fps, recipe = self.recipe, preset = exportPreset, rate = exportRate
+        let preset = exportPreset, rate = exportRate, o = organiser()
+        let recipe = o.films[name]?.recipe ?? Recipe()
         exportTask = Task.detached(priority: .utility) {
             do {
-                // own renderer with the settings as they are now: edits during export don't leak into it
-                let renderer = try Renderer(plan: film.plan)
-                for k in film.plan.scenes.indices { try renderer.setColor(scene: k, overrides: recipe.effective(k, of: film.plan)) }
-                let r = try await Exporter.export(renderer: renderer, source: film.source, to: url, preset: preset, fps: fps,
-                                                  outputFPS: rate, kept: recipe.keptFrames(of: film.plan),
-                                                  info: FilmInfo(recipe: recipe, name: film.files.name)) { done, total in
+                // own renderers with the settings as they are now: edits during export don't leak into them
+                let (segs, size, fps) = try await Exporter.segments(of: name, organiser: o)
+                let r = try await Exporter.export(segments: segs, size: size, to: url, preset: preset, fps: fps, outputFPS: rate,
+                                                  info: FilmInfo(recipe: recipe, name: name)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
-                try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, recipe: recipe).save(forPlan: film.files.plan)
+                try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: o.exportHash(name)).save(forPlan: planURL)
                 await MainActor.run {
+                    if let it = self.library.item(named: name) { self.library.refresh(it.files) }
                     self.refreshLibrary()
                     self.exportMessage = String(format: "Exported %@ (%d frames, checked) in %.0f s", url.lastPathComponent, r.frames, r.seconds)
                 }
@@ -600,7 +790,14 @@ final class FilmModel {
     func cancelExport() { exportTask?.cancel() }
 
     func defaultExportURL() -> URL? {
-        film?.files.output(fps: exportRate ?? fps, ext: exportPreset.fileExtension)
+        guard let name = outputFilm, let planURL = outputPlanURL else { return nil }
+        let fps = name == openName ? self.fps : organiser().films[name]?.fps ?? self.fps
+        return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension)
+    }
+
+    private var outputPlanURL: URL? {
+        guard let name = outputFilm else { return nil }
+        return name == openName ? film?.files.plan : library.item(named: name)?.files.plan
     }
 
     /// Export settings (also for the library's batch export), remembered between launches.

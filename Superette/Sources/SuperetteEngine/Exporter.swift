@@ -104,13 +104,18 @@ public struct ExportRecord: Codable, Sendable {
     public var engine: String
 
     public init(result r: ExportResult, preset: ExportPreset, fps: Double, outputFPS: Double?, recipe: Recipe) {
+        self.init(result: r, preset: preset, fps: fps, outputFPS: outputFPS, hash: recipe.contentHash)
+    }
+
+    /// `hash`: `Organiser.exportHash` for a film made of scenes from several scans.
+    public init(result r: ExportResult, preset: ExportPreset, fps: Double, outputFPS: Double?, hash: String) {
         file = r.url.path
         date = Date()
         self.preset = preset.rawValue
         self.fps = fps
         self.outputFPS = outputFPS
         frames = r.frames
-        recipeHash = recipe.contentHash
+        recipeHash = hash
         engine = Self.engineVersion
     }
 
@@ -130,6 +135,21 @@ public struct ExportRecord: Codable, Sendable {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         return (try? Data(contentsOf: url(forPlan: plan))).flatMap { try? dec.decode(ExportRecord.self, from: $0) }
+    }
+}
+
+/// Part of one scan that goes into an export.
+public struct ExportSegment: @unchecked Sendable {
+    public var renderer: Renderer
+    public var source: FrameSource
+    public var frames: Range<Int>
+    public var kept: [Bool]
+
+    public init(renderer: Renderer, source: FrameSource, frames: Range<Int>, kept: [Bool]) {
+        self.renderer = renderer
+        self.source = source
+        self.frames = frames
+        self.kept = kept
     }
 }
 
@@ -154,15 +174,26 @@ public enum Exporter {
         progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> ExportResult {
         let plan = renderer.plan
-        let fps = fps ?? plan.fps
+        let seg = ExportSegment(renderer: renderer, source: source, frames: range ?? 0 ..< plan.frames,
+                                kept: kept ?? [Bool](repeating: true, count: plan.frames))
+        return try await export(segments: [seg], size: (plan.outputWidth, plan.outputHeight), to: url, preset: preset,
+                                fps: fps ?? plan.fps, outputFPS: outputFPS, info: info, progress: progress)
+    }
+
+    /// Renders the segments one after another into one file of `size` (scenes
+    /// from scans of another size fill it, centred).
+    public static func export(
+        segments: [ExportSegment], size: (Int, Int), to url: URL, preset: ExportPreset = .highQuality,
+        fps: Double, outputFPS: Double? = nil, info: FilmInfo? = nil,
+        progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
+    ) async throws -> ExportResult {
         // a standard rate (24/25/30) is reached by showing film frames more than once: speed and duration don't change
         let outFPS = outputFPS ?? fps
-        let range = range ?? 0 ..< plan.frames
         let started = Date()
         let tmp = partialURL(url)
         try? FileManager.default.removeItem(at: tmp)
         let writer = try AVAssetWriter(outputURL: tmp, fileType: preset.fileType)
-        let w = plan.outputWidth, h = plan.outputHeight
+        let w = size.0 & ~1, h = size.1 & ~1
         let rec709: [String: Any] = [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
@@ -199,11 +230,9 @@ public enum Exporter {
         guard writer.startWriting() else { throw EngineError("can't write \(tmp.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
         writer.startSession(atSourceTime: .zero)
 
-        let keep = kept ?? [Bool](repeating: true, count: plan.frames)
-        let expected = range.filter { keep[$0] }.count
-        var written = 0, seen = 0, appended = 0
+        let expected = segments.reduce(0) { n, s in n + s.frames.filter { s.kept[$0] }.count }
+        var written = 0, appended = 0
         do {
-            let reader = try source.reader(from: range.lowerBound, to: range.upperBound - 1)
             var inFlight: [MTLCommandBuffer] = []
             var pending: [(CVPixelBuffer, Int)] = []
             func appendDone() throws {
@@ -213,10 +242,6 @@ public enum Exporter {
                     if let e = cmd.error { throw EngineError("GPU error: \(e.localizedDescription)") }
                     inFlight.removeFirst()
                     let (pb, i) = pending.removeFirst()
-                    while !input.isReadyForMoreMediaData {
-                        if writer.status == .failed { throw writer.error ?? EngineError("encoder failed") }
-                        try await_(0.002)
-                    }
                     // output frames showing film frame `written`: those starting in [written, written + 1) / fps
                     let copies = Int((Double(written + 1) * outFPS / fps - 1e-9).rounded(.down)) - Int((Double(written) * outFPS / fps - 1e-9).rounded(.down))
                     for _ in 0 ..< copies {
@@ -234,35 +259,41 @@ public enum Exporter {
                     progress(written, expected)
                 }
             }
-            while let (i, pb) = reader.next() {
-                try Task.checkCancellation()
-                guard i == range.lowerBound + seen else {
-                    throw EngineError("frame \(range.lowerBound + seen) missing in the scan (got \(i))")
-                }
-                seen += 1
-                if !keep[i] {  // left out (blank film)
+            for seg in segments where !seg.frames.isEmpty {
+                let range = seg.frames
+                let reader = try seg.source.reader(from: range.lowerBound, to: range.upperBound - 1)
+                var seen = 0
+                while let (i, pb) = reader.next() {
+                    try Task.checkCancellation()
+                    guard i == range.lowerBound + seen else {
+                        throw EngineError("frame \(range.lowerBound + seen) missing in the scan (got \(i))")
+                    }
+                    seen += 1
+                    if !seg.kept[i] {  // left out (blank film)
+                        if i == range.upperBound - 1 { break }
+                        continue
+                    }
+                    guard let pool = adaptor.pixelBufferPool else { throw EngineError("encoder has no buffer pool") }
+                    var out: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+                    guard let out, let cmd = seg.renderer.queue.makeCommandBuffer() else { throw EngineError("out of buffers") }
+                    try seg.renderer.encodeYUV(cmd, source: pb, frame: i, into: out)
+                    cmd.commit()
+                    inFlight.append(cmd)
+                    pending.append((out, i))
+                    try appendDone()
                     if i == range.upperBound - 1 { break }
-                    continue
                 }
-                guard let pool = adaptor.pixelBufferPool else { throw EngineError("encoder has no buffer pool") }
-                var out: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-                guard let out, let cmd = renderer.queue.makeCommandBuffer() else { throw EngineError("out of buffers") }
-                try renderer.encodeYUV(cmd, source: pb, frame: i, into: out)
-                cmd.commit()
-                inFlight.append(cmd)
-                pending.append((out, i))
-                try appendDone()
-                if i == range.upperBound - 1 { break }
+                if let e = reader.error { throw EngineError("decoding failed: \(e.localizedDescription)") }
+                guard seen == range.count else {
+                    throw EngineError("only \(seen) of \(range.count) frames could be read from the scan")
+                }
             }
-            if let e = reader.error { throw EngineError("decoding failed: \(e.localizedDescription)") }
             while let last = inFlight.last {
                 await last.completed()
                 try appendDone()
             }
-            guard seen == range.count, written == expected else {
-                throw EngineError("only \(seen) of \(range.count) frames could be read from the scan")
-            }
+            guard written == expected else { throw EngineError("wrote \(written) of \(expected) frames") }
             input.markAsFinished()
             await writer.finishWriting()
             if writer.status != .completed { throw writer.error ?? EngineError("writing failed") }
@@ -280,6 +311,34 @@ public enum Exporter {
             try? FileManager.default.removeItem(at: tmp)
             throw error
         }
+    }
+
+    /// Film `x` as the organiser sees it: its scenes in order, each from its own
+    /// scan with that film's colour, at `x`'s speed and picture size.
+    public static func segments(of x: String, organiser o: Organiser) async throws -> (segments: [ExportSegment], size: (Int, Int), fps: Double) {
+        let seq = o.sequence(of: x)
+        guard let fx = o.films[x], let first = seq.first.flatMap({ o.films[$0.film] }) else { throw EngineError("\(x): no scenes to export") }
+        var loaded: [String: (FilmPlan, Renderer, FrameSource, [Bool])] = [:]
+        var segs: [ExportSegment] = []
+        for s in seq {
+            guard let f = o.films[s.film], let k = f.index(of: s.start) else { continue }
+            if loaded[s.film] == nil {
+                let plan = try FilmPlan.load(f.plan)
+                let r = try Renderer(plan: plan)
+                for j in plan.scenes.indices { try r.setColor(scene: j, overrides: f.recipe.effective(j, of: plan)) }
+                loaded[s.film] = (plan, r, try await FrameSource(url: plan.sourceURL), f.recipe.keptFrames(of: plan))
+            }
+            let (_, r, src, kept) = loaded[s.film]!
+            let range = f.range(k)
+            // scenes that follow each other in the same scan: one read
+            if let last = segs.last, last.renderer === r, last.frames.upperBound == range.lowerBound {
+                segs[segs.count - 1].frames = last.frames.lowerBound ..< range.upperBound
+            } else {
+                segs.append(ExportSegment(renderer: r, source: src, frames: range, kept: kept))
+            }
+        }
+        let own = seq.contains { $0.film == x } ? fx : first
+        return (segs, (own.outputSize[0], own.outputSize[1]), fx.fps)
     }
 
     /// Frames and duration of a written file (reads packets, no decoding).

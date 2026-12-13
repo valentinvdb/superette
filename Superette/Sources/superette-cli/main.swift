@@ -77,16 +77,30 @@ func frames(_ film: Film, _ indices: [Int], out: URL, mode: ViewMode) throws {
 func export(_ film: Film, out: URL, range: Range<Int>?, preset: ExportPreset, rate: Double?) async throws {
     print("\(film.files.name): \(film.plan.frames) frames, \(film.plan.outputWidth)x\(film.plan.outputHeight) at \(film.fps) fps")
     let last = LockedInt()
-    let r = try await Exporter.export(renderer: film.renderer, source: film.source, to: out, preset: preset, fps: film.fps,
-                                      outputFPS: rate, frames: range, kept: film.recipe.keptFrames(of: film.plan),
-                                      info: FilmInfo(recipe: film.recipe, name: film.files.name)) { done, total in
+    let report: @Sendable (Int, Int) -> Void = { done, total in
         if done == total || done - last.value >= 100 {
             last.value = done
             print("  \(done)/\(total)", terminator: done == total ? "\n" : "\r")
             fflush(stdout)
         }
     }
-    if range == nil { try? ExportRecord(result: r, preset: preset, fps: film.fps, outputFPS: rate, recipe: film.recipe).save(forPlan: film.files.plan) }
+    let info = FilmInfo(recipe: film.recipe, name: film.files.name)
+    let r: ExportResult
+    if let range {
+        r = try await Exporter.export(renderer: film.renderer, source: film.source, to: out, preset: preset, fps: film.fps,
+                                      outputFPS: rate, frames: range, kept: film.recipe.keptFrames(of: film.plan),
+                                      info: info, progress: report)
+    } else {
+        // the whole film as organised with the films next to it (scene order, scenes moved between films)
+        let o = Organiser.load(folder: film.files.folder)
+        let seq = o.sequence(of: film.files.name)
+        let others = Set(seq.map(\.film)).subtracting([film.files.name])
+        print("  \(seq.count) scenes" + (others.isEmpty ? "" : ", some from \(others.sorted().joined(separator: ", "))"))
+        let (segs, size, fps) = try await Exporter.segments(of: film.files.name, organiser: o)
+        r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
+                                      info: info, progress: report)
+        try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: o.exportHash(film.files.name)).save(forPlan: film.files.plan)
+    }
     let size = (try? FileManager.default.attributesOfItem(atPath: r.url.path)[.size] as? Int) ?? 0
     print(String(format: "checked: %d frames, %.1fs; %.1f MB; %.1f s (%.1f fps)", r.frames, r.duration,
                  Double(size) / 1e6, r.seconds, Double(r.frames) / r.seconds))

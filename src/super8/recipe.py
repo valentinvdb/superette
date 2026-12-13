@@ -37,7 +37,7 @@ COLOR_KEYS = {
     "saturation": ((-1.0, 1.0), "+ more / - less; 0.2 = 20% more"),
 }
 STABILITY = ("off", "light", "normal", "strong")
-FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability", "keep", "remove"}
+FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability", "keep", "remove", "order", "give"}
 
 
 class RecipeError(ValueError):
@@ -103,6 +103,9 @@ def load(path: Path) -> Recipe:
     if unknown:
         raise RecipeError(f"{path.name}: unknown key(s) {', '.join(sorted(unknown))} (known: {', '.join(sorted(FILM_KEYS))})")
     r = Recipe(path=path, info=d.get("info", {}))
+    if d.get("order") or d.get("give"):
+        # written by the Superette app when scenes are reordered or moved between films
+        print(f"  note: {path.name} reorders scenes or moves them between films; only the Superette app applies that")
     if "fps" in d:
         if not isinstance(d["fps"], (int, float)) or not 8 <= d["fps"] <= 30:
             raise RecipeError(f"{path.name}: fps must be a number from 8 to 30")

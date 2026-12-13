@@ -10,15 +10,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             FilmsList(model: model)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 250)
-        } content: {
-            if model.film != nil {
-                SceneList(model: model)
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 270)
-            } else {
-                Text(model.library.root == nil ? "" : "Choose a film").foregroundStyle(.secondary)
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 270)
-            }
+                .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
             if model.film != nil, model.preparing == nil {
                 Group {
@@ -139,51 +131,6 @@ struct EmptyState: View {
 }
 
 // MARK: - scenes
-
-struct SceneList: View {
-    let model: FilmModel
-
-    var body: some View {
-        let plan = model.plan!
-        List(selection: Binding(get: { model.scene }, set: { if let k = $0 { model.goToScene(k) } })) {
-            Section("\(plan.scenes.count) scenes · \(plan.scenes.indices.filter { !model.flags($0).isEmpty }.count) to review") {
-                ForEach(plan.scenes.indices, id: \.self) { k in
-                    HStack(spacing: 8) {
-                        Group {
-                            if let img = model.thumbnails[k] {
-                                Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-                            } else {
-                                Rectangle().fill(.quaternary).aspectRatio(4 / 3, contentMode: .fit)
-                            }
-                        }
-                        .frame(width: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .opacity(model.isRemoved(k) ? 0.35 : 1)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Scene \(k + 1)")
-                                .strikethrough(model.isRemoved(k))
-                                .foregroundStyle(model.isRemoved(k) ? .secondary : .primary)
-                            if model.isRemoved(k) {
-                                Text("blank film, left out").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if model.isAdjusted(k) {
-                            Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted")
-                        }
-                        if !model.flags(k).isEmpty {
-                            Image(systemName: "flag.fill").foregroundStyle(.orange)
-                                .help(model.flags(k).map(\.text).joined(separator: "\n"))
-                        }
-                        Text(timecode(plan.scenes[k].start, fps: model.fps))
-                            .monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .tag(k)
-                }
-            }
-        }
-    }
-}
 
 func timecode(_ frame: Int, fps: Double) -> String {
     let t = Double(frame) / fps
@@ -340,47 +287,49 @@ struct ContactSheet: View {
     let model: FilmModel
 
     var body: some View {
-        let plan = model.plan!
+        let o = model.organiser()
+        let film = model.outputFilm ?? ""
+        let seq = o.sequence(of: film)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 320), spacing: 10)], spacing: 12) {
-                    ForEach(plan.scenes.indices, id: \.self) { k in
+                    ForEach(Array(seq.enumerated()), id: \.element) { n, s in
+                        let info = model.sceneInfo(s)
                         VStack(alignment: .leading, spacing: 4) {
-                            Group {
-                                if let img = model.thumbnails[k] {
-                                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-                                } else {
-                                    Rectangle().fill(.quaternary).aspectRatio(4 / 3, contentMode: .fit)
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: k == model.scene ? 3 : 0))
-                            .opacity(model.isRemoved(k) ? 0.35 : 1)
+                            SceneThumb(model: model, scene: s)
+                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.accentColor, lineWidth: s == model.currentScene ? 3 : 0))
+                                .opacity(info.removed ? 0.35 : 1)
                             HStack(spacing: 4) {
-                                Text("\(k + 1)").bold()
-                                Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit().foregroundStyle(.secondary)
+                                Text("\(n + 1)").bold()
+                                Text(info.duration).monospacedDigit().foregroundStyle(.secondary)
+                                if s.film != film { Text("from \(s.film)").foregroundStyle(.secondary).lineLimit(1) }
                                 Spacer()
-                                if model.isAdjusted(k) { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary) }
-                                if !model.flags(k).isEmpty {
-                                    Image(systemName: "flag.fill").foregroundStyle(.orange)
-                                        .help(model.flags(k).map(\.text).joined(separator: "\n"))
-                                }
+                                if info.adjusted { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary) }
+                                if info.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange) }
                             }
                             .font(.caption)
                         }
-                        .id(k)
+                        .id(s)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
-                            model.goToScene(k)
+                            model.open(scene: s)
                             model.contactSheet = false
                         }
-                        .onTapGesture { model.goToScene(k) }
-                        .help("Click to select, double-click to open in the viewer")
+                        .onTapGesture { model.open(scene: s) }
+                        .draggable(s.dragText)
+                        .dropDestination(for: String.self) { items, _ in
+                            let moving = items.compactMap(SceneID.init(dragText:)).filter { $0 != s }
+                            guard !moving.isEmpty else { return false }
+                            model.moveScenes(moving, to: film, before: s)
+                            return true
+                        }
+                        .help("Click to select, double-click to open in the viewer, drag to reorder")
                     }
                 }
                 .padding(12)
             }
-            .onAppear { proxy.scrollTo(model.scene, anchor: .center) }
+            .onAppear { if let s = model.currentScene { proxy.scrollTo(s, anchor: .center) } }
+            .onAppear { model.library.requestSceneThumbs(Array(Set(seq.map(\.film))).filter { $0 != model.openName }) }
         }
     }
 }

@@ -165,6 +165,16 @@ public final class Renderer: @unchecked Sendable {
         let oy = try planeTexture(out, plane: 0, format: tenBit ? .r16Unorm : .r8Unorm)
         let oc = try planeTexture(out, plane: 1, format: tenBit ? .rg16Unorm : .rg8Unorm)
         var (p, lut) = params(frame: i, mode: .restored, scan: (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)))
+        let W = CVPixelBufferGetWidth(out), H = CVPixelBufferGetHeight(out)
+        if W != plan.outputWidth || H != plan.outputHeight {
+            // a scene from a scan of another size: fill the frame, centred (crops a few pixels)
+            let s = min(Float(plan.outputWidth) / Float(W), Float(plan.outputHeight) / Float(H))
+            let cx = (Float(plan.outputWidth) - s * Float(W)) / 2 + p.offset.x
+            let cy = (Float(plan.outputHeight) - s * Float(H)) / 2 + p.offset.y
+            p.m0 = [p.m0.x * s, p.m0.y * s, p.m0.x * cx + p.m0.y * cy + p.m0.z, 0]
+            p.m1 = [p.m1.x * s, p.m1.y * s, p.m1.x * cx + p.m1.y * cy + p.m1.z, 0]
+            p.offset = [0, 0]
+        }
         var scale: Float = tenBit ? 256 / 65535 : 1 / 255
         guard let enc = cmd.makeComputeCommandEncoder(), let tc = CVMetalTextureGetTexture(oc) else {
             throw EngineError("Metal encoder failed")

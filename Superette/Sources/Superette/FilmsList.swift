@@ -4,9 +4,98 @@ import SwiftUI
 
 /// The archive: one line per film with its state; filters; background
 /// analysis and batch export.
+enum SidebarSelection: Hashable {
+    case film(String)
+    case scene(SceneID)
+}
+
+extension SceneID {
+    /// What a scene row carries when dragged.
+    var dragText: String { "superette-scene\t\(film)\t\(start)" }
+
+    init?(dragText t: String) {
+        let p = t.split(separator: "\t", omittingEmptySubsequences: false)
+        guard p.count == 3, p[0] == "superette-scene", let s = Int(p[2]) else { return nil }
+        self.init(film: String(p[1]), start: s)
+    }
+}
+
 struct FilmsList: View {
     let model: FilmModel
     var library: Library { model.library }
+    @State private var expanded = Set<String>()
+
+    var selection: Binding<SidebarSelection?> {
+        Binding(get: {
+            if let s = model.currentScene, model.preparing == nil { return .scene(s) }
+            return model.preparingFiles.map { .film($0.name) }
+        }, set: { sel in
+            switch sel {
+            case .film(let name)?: if name != model.outputFilm { model.openFilm(name) }
+            case .scene(let s)?: if s != model.currentScene { model.open(scene: s) }
+            case nil: break
+            }
+        })
+    }
+
+    func expandedBinding(_ name: String) -> Binding<Bool> {
+        Binding(get: { expanded.contains(name) }, set: { if $0 { expanded.insert(name) } else { expanded.remove(name) } })
+    }
+
+    /// Scans whose scene pictures the open drawers show (other than the open film's, which has live ones).
+    var scansShown: [String] {
+        let o = model.organiser()
+        return Array(Set(expanded.flatMap { o.sequence(of: $0).map(\.film) })).filter { $0 != model.openName }
+    }
+
+    func drop(_ items: [String], into film: String, before: SceneID?) -> Bool {
+        let scenes = items.compactMap(SceneID.init(dragText:)).filter { $0 != before }
+        guard !scenes.isEmpty else { return false }
+        model.moveScenes(scenes, to: film, before: before)
+        expanded.insert(film)
+        return true
+    }
+
+    @ViewBuilder
+    func sceneMenu(_ s: SceneID, in film: String, seq: [SceneID]) -> some View {
+        if let i = seq.firstIndex(of: s) {
+            Button("Move Up") { model.moveScenes([s], to: film, before: seq[i - 1]) }.disabled(i == 0)
+            Button("Move Down") { model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil) }
+                .disabled(i + 1 >= seq.count)
+        }
+        Menu("Move to Film") {
+            ForEach(library.items.filter { $0.outline != nil && $0.name != film }) { other in
+                Button(other.name) {
+                    model.moveScenes([s], to: other.name)
+                    expanded.insert(other.name)
+                }
+            }
+        }
+        if s.film != film {
+            Button("Back to \(s.film)") { model.sendHome(s) }
+        }
+    }
+
+    @ViewBuilder
+    func filmMenu(_ it: Library.Item) -> some View {
+        Button("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }
+        if library.status(it) == .exported || library.status(it) == .changed {
+            Button("Show Export in Finder") {
+                if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+            }
+        }
+        if it.outline != nil, !model.organiser().sequence(of: it.name).isEmpty {
+            Divider()
+            Menu("Add All Scenes to Film") {
+                ForEach(library.items.filter { $0.outline != nil && $0.name != it.name }) { other in
+                    Button(other.name) {
+                        model.mergeFilm(it.name, into: other.name)
+                        expanded.insert(other.name)
+                    }
+                }
+            }
+        }
+    }
 
     var body: some View {
         @Bindable var lib = model.library
@@ -28,21 +117,34 @@ struct FilmsList: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .padding(8)
-                List(selection: Binding(get: { model.currentScan?.path }, set: { id in
-                    if let id, let it = library.items.first(where: { $0.id == id }), it.files.scan != model.currentScan { model.open(it.files.scan) }
-                })) {
+                List(selection: selection) {
                     ForEach(library.shown) { it in
-                        FilmRow(item: it, paused: library.paused, picture: library.thumbnails[it.name]).tag(it.id)
-                            .contextMenu {
-                                Button("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }
-                                if it.status == .exported || it.status == .changed {
-                                    Button("Show Export in Finder") {
-                                        if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                        DisclosureGroup(isExpanded: expandedBinding(it.name)) {
+                            let seq = model.organiser().sequence(of: it.name)
+                            ForEach(Array(seq.enumerated()), id: \.element) { n, s in
+                                SceneRow(model: model, scene: s, number: n + 1, home: it.name)
+                                    .tag(SidebarSelection.scene(s))
+                                    .draggable(s.dragText)
+                                    .dropDestination(for: String.self) { items, _ in
+                                        drop(items, into: it.name, before: s)
                                     }
-                                }
+                                    .contextMenu { sceneMenu(s, in: it.name, seq: seq) }
                             }
+                        } label: {
+                            FilmRow(item: it, status: library.status(it), scenes: model.organiser().sequence(of: it.name).count,
+                                    flagged: library.flagged(it), paused: library.paused, picture: library.thumbnails[it.name])
+                                .tag(SidebarSelection.film(it.name))
+                                .dropDestination(for: String.self) { items, _ in drop(items, into: it.name, before: nil) }
+                                .contextMenu { filmMenu(it) }
+                        }
                     }
                 }
+                .onChange(of: model.currentScene, initial: true) {
+                    // show the scene on screen in its film's drawer
+                    if let f = model.outputFilm { expanded.insert(f) }
+                }
+                .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
+                .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }
                 Divider()
                 LibraryFooter(model: model)
             }
@@ -50,8 +152,58 @@ struct FilmsList: View {
     }
 }
 
+/// One scene in a film's drawer: picture, place in the film, where it comes from.
+struct SceneRow: View {
+    let model: FilmModel
+    let scene: SceneID
+    let number: Int
+    let home: String
+
+    var body: some View {
+        let info = model.sceneInfo(scene)
+        HStack(spacing: 8) {
+            SceneThumb(model: model, scene: scene)
+                .frame(width: 64)
+                .opacity(info.removed ? 0.35 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Scene \(number)").strikethrough(info.removed)
+                    .foregroundStyle(info.removed ? .secondary : .primary)
+                if scene.film != home {
+                    Text("from \(scene.film)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else if info.removed {
+                    Text("blank film, left out").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 2)
+            if info.adjusted { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).help("adjusted") }
+            if info.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange) }
+            Text(info.duration).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A scene's picture: live for the open film, from the library's cache for the others.
+struct SceneThumb: View {
+    let model: FilmModel
+    let scene: SceneID
+
+    var body: some View {
+        Group {
+            if let img = model.thumbnail(scene) {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Rectangle().fill(.quaternary).aspectRatio(4 / 3, contentMode: .fit)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
 struct FilmRow: View {
     let item: Library.Item
+    let status: Library.Status
+    let scenes: Int
+    let flagged: Int
     let paused: Bool
     let picture: NSImage?
 
@@ -75,13 +227,13 @@ struct FilmRow: View {
             HStack {
                 Text(item.name).lineLimit(2)
                 Spacer(minLength: 4)
-                if item.flagged > 0 {
-                    Label("\(item.flagged)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
+                if flagged > 0 {
+                    Label("\(flagged)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
                         .font(.caption).foregroundStyle(.orange)
-                        .help("\(item.flagged) of \(item.scenes) scenes to review")
+                        .help("\(flagged) of \(scenes) scenes to review")
                 }
             }
-            switch item.status {
+            switch status {
             case .waiting:
                 Text(paused ? "Not analysed (paused)" : "Waiting for analysis").font(.caption).foregroundStyle(.secondary)
             case .analysing(let f):
@@ -90,11 +242,13 @@ struct FilmRow: View {
                     Text("\(Int(f * 100))%").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
             case .ready:
-                Text("\(item.scenes) scenes · not exported").font(.caption).foregroundStyle(.secondary)
+                Text("\(scenes) scenes · not exported").font(.caption).foregroundStyle(.secondary)
             case .exported:
                 Label("Exported", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
             case .changed:
                 Label("Changed since export", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.blue)
+            case .empty:
+                Text("All scenes moved to other films").font(.caption).foregroundStyle(.secondary)
             case .failed(let msg):
                 Text("Failed: \(msg)").font(.caption).foregroundStyle(.red).lineLimit(2).help(msg)
             }
@@ -110,8 +264,8 @@ struct LibraryFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            let analysing = library.items.filter { if case .analysing = $0.status { true } else { false } }.count
-            let waiting = library.items.filter { $0.status == .waiting }.count
+            let analysing = library.items.filter { if case .analysing = $0.progress { true } else { false } }.count
+            let waiting = library.items.filter { $0.progress == .waiting }.count
             if analysing + waiting > 0 {
                 HStack {
                     Text(library.paused ? "\(waiting) films to analyse (paused)" : "Analysing · \(waiting) waiting")

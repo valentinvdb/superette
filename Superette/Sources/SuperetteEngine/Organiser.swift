@@ -1,0 +1,266 @@
+import CryptoKit
+import Foundation
+
+/// A scene in a recipe's `order`: any frame inside it, in this film's scan
+/// (`film` nil) or in another film's.
+public struct SceneRef: Codable, Sendable, Hashable {
+    public var film: String?
+    public var frame: Int
+
+    public init(film: String? = nil, frame: Int) {
+        self.film = film
+        self.frame = frame
+    }
+}
+
+/// A scene as it is now: its scan's film name and first frame.
+public struct SceneID: Hashable, Sendable, Codable {
+    public var film: String
+    public var start: Int
+
+    public init(film: String, start: Int) {
+        self.film = film
+        self.start = start
+    }
+}
+
+/// What the organiser needs to know about one film: its scenes and recipe.
+public struct FilmOutline: Sendable {
+    public var name: String
+    public var plan: URL
+    public var starts: [Int]
+    public var frames: Int
+    public var outputSize: [Int]
+    public var planFPS: Double
+    public var recipe: Recipe
+    /// Scenes with flags the recipe hasn't dismissed.
+    public var flagged: Set<Int>
+    /// Scenes left out entirely (blank film), and scenes with their own adjustments.
+    public var removed: Set<Int> = []
+    public var adjusted: Set<Int> = []
+
+    public init(name: String, plan url: URL, plan: FilmPlan, recipe: Recipe) {
+        self.name = name
+        self.plan = url
+        starts = plan.scenes.map(\.start)
+        frames = plan.frames
+        outputSize = plan.outputSize
+        planFPS = plan.fps
+        self.recipe = recipe
+        flagged = Set(plan.scenes.indices.filter { k in
+            let gone = recipe.dismissed(inScene: k, of: plan)
+            return plan.scenes[k].flags.contains { !gone.contains($0.code) }
+        })
+        let runs = recipe.removedRuns(of: plan)
+        removed = Set(plan.scenes.indices.filter { k in
+            let r = plan.range(ofScene: k)
+            return runs.contains { $0.lowerBound <= r.lowerBound && $0.upperBound >= r.upperBound - 1 }
+        })
+        adjusted = Set(plan.scenes.indices.filter { !recipe.sceneOverrides($0, of: plan).normalized().isEmpty })
+    }
+
+    public var fps: Double { recipe.fps ?? planFPS }
+
+    /// For tests and tools: a film known only by its scene starts.
+    public init(name: String, starts: [Int], frames: Int, recipe: Recipe = Recipe()) {
+        self.name = name
+        plan = URL(fileURLWithPath: "/dev/null")
+        self.starts = starts
+        self.frames = frames
+        outputSize = [1440, 1080]
+        planFPS = 18
+        self.recipe = recipe
+        flagged = []
+    }
+
+    /// Scene index containing frame `f` (nil outside the film).
+    public func scene(of f: Int) -> Int? {
+        guard f >= 0, f < frames, !starts.isEmpty else { return nil }
+        var lo = 0, hi = starts.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if starts[mid] <= f { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
+    public func range(_ k: Int) -> Range<Int> { starts[k] ..< (k + 1 < starts.count ? starts[k + 1] : frames) }
+    public func index(of start: Int) -> Int? { starts.firstIndex(of: start) }
+    /// The frame that stands for scene `k` in recipes (its middle: the safest place if cuts move).
+    public func anchor(_ k: Int) -> Int { let r = range(k); return (r.lowerBound + r.upperBound - 1) / 2 }
+}
+
+/// Which film each scene ends up in, and in what order.
+///
+/// A scene belongs to its own scan's film unless that film's recipe gives it
+/// away (`give`: anchor frame -> film name). A film's `order` lists its scenes,
+/// its own and those given to it; scenes it doesn't list (new ones from a split,
+/// or given without a place) follow the scene before them in their scan.
+public struct Organiser: Sendable {
+    public private(set) var films: [String: FilmOutline]
+    private var members: [String: [SceneID]] = [:]
+
+    public init(_ outlines: [FilmOutline]) {
+        films = Dictionary(outlines.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        index()
+    }
+
+    /// Every analysed film in a folder (`*.plan.json` with its recipe).
+    public static func load(folder: URL) -> Organiser {
+        let fm = FileManager.default
+        let plans = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasSuffix(".plan.json") }
+        return Organiser(plans.compactMap { url in
+            let files = FilmFiles(plan: url)
+            guard let plan = try? FilmPlan.load(url) else { return nil }
+            return FilmOutline(name: files.name, plan: url, plan: plan, recipe: (try? Recipe.load(files.recipe)) ?? Recipe())
+        })
+    }
+
+    private mutating func index() {
+        var m: [String: [SceneID]] = [:]
+        for (name, f) in films {
+            for k in f.starts.indices { m[owner(name, scene: k), default: []].append(SceneID(film: name, start: f.starts[k])) }
+        }
+        members = m
+    }
+
+    /// The film scene `k` of `film`'s scan goes to.
+    public func owner(_ film: String, scene k: Int) -> String {
+        guard let f = films[film] else { return film }
+        let r = f.range(k)
+        for (key, to) in f.recipe.give ?? [:] {
+            if let a = Int(key), r.contains(a), to != film, films[to] != nil { return to }
+        }
+        return film
+    }
+
+    public func owner(of s: SceneID) -> String {
+        guard let k = films[s.film]?.index(of: s.start) else { return s.film }
+        return owner(s.film, scene: k)
+    }
+
+    /// The scenes of film `x`, in the order they play.
+    public func sequence(of x: String) -> [SceneID] {
+        guard let fx = films[x] else { return [] }
+        let candidates = members[x] ?? []
+        let pool = Set(candidates)
+        var placed: [SceneID] = []
+        var seen = Set<SceneID>()
+        for ref in fx.recipe.order ?? [] {
+            let name = ref.film ?? x
+            guard let f = films[name], let k = f.scene(of: ref.frame) else { continue }
+            let id = SceneID(film: name, start: f.starts[k])
+            if pool.contains(id), seen.insert(id).inserted { placed.append(id) }
+        }
+        let rest = candidates.filter { !seen.contains($0) }.sorted {
+            ($0.film == x ? 0 : 1, $0.film, $0.start) < ($1.film == x ? 0 : 1, $1.film, $1.start)
+        }
+        for id in rest {
+            if let j = placed.lastIndex(where: { $0.film == id.film && $0.start < id.start }) {
+                placed.insert(id, at: j + 1)
+            } else if let j = placed.firstIndex(where: { $0.film == id.film && $0.start > id.start }) {
+                placed.insert(id, at: j)
+            } else {
+                placed.append(id)
+            }
+        }
+        return placed
+    }
+
+    /// Fingerprint of everything film `x`'s export depends on: its scenes, their
+    /// order and the recipes they come from.
+    public func exportHash(_ x: String) -> String {
+        let seq = sequence(of: x)
+        var parts = [films[x]?.recipe.contentHash ?? ""]
+        for name in Set(seq.map(\.film)).sorted() where name != x { parts.append(name + ":" + (films[name]?.recipe.contentHash ?? "")) }
+        parts.append(seq.map { "\($0.film)@\($0.start)" }.joined(separator: ","))
+        let data = Data(parts.joined(separator: "|").utf8)
+        return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: changes
+
+    /// Recipes after a change, by film name (only those that changed).
+    public func changes(from old: Organiser) -> [String: Recipe] {
+        films.compactMapValues { f in old.films[f.name]?.recipe == f.recipe ? nil : f.recipe }
+    }
+
+    /// Puts `scenes` into film `x`, before scene `before` (or at the end): to
+    /// reorder a film, or to move scenes from one film to another.
+    public mutating func move(_ scenes: [SceneID], to x: String, before: SceneID? = nil) {
+        guard films[x] != nil else { return }
+        let moving = scenes.filter { films[$0.film]?.index(of: $0.start) != nil }
+        guard !moving.isEmpty else { return }
+        var seq = sequence(of: x).filter { !moving.contains($0) }
+        let at = before.flatMap { b in seq.firstIndex(of: b) } ?? seq.count
+        seq.insert(contentsOf: moving, at: at)
+        for s in moving { setOwner(s, x) }
+        setOrder(x, seq)
+    }
+
+    /// Every scene of film `a` goes to the end of film `x`, in `a`'s order.
+    public mutating func merge(_ a: String, into x: String) {
+        guard a != x else { return }
+        move(sequence(of: a), to: x)
+    }
+
+    /// Scene `s` goes back to its own film, where it was in its scan.
+    public mutating func sendHome(_ s: SceneID) {
+        guard let f = films[s.film], let k = f.index(of: s.start) else { return }
+        setOwner(s, s.film)
+        // forget its place in its own film's order, so it follows the scene before it
+        let r = f.range(k)
+        var o = f.recipe.order ?? []
+        o.removeAll { $0.film == nil && r.contains($0.frame) }
+        films[s.film]!.recipe.order = o.isEmpty ? nil : o
+        index()
+        normalizeOrder(s.film)
+    }
+
+    /// After cutting scene `old` of `film` in two at `cut`: the new scene goes where its first half goes.
+    public mutating func didSplit(_ film: String, scene old: Range<Int>, at cut: Int) {
+        guard films[film] != nil, old.contains(cut), cut > old.lowerBound else { return }
+        let firstHalf = (old.lowerBound + cut - 1) / 2
+        // places in orders point at the first half; the second follows it
+        for name in films.keys {
+            guard var o = films[name]!.recipe.order else { continue }
+            for j in o.indices where (o[j].film ?? name) == film && old.contains(o[j].frame) { o[j].frame = firstHalf }
+            films[name]!.recipe.order = o
+        }
+        var give = films[film]!.recipe.give ?? [:]
+        if let (_, to) = give.first(where: { Int($0.key).map(old.contains) ?? false }) {
+            for key in give.keys where Int(key).map(old.contains) ?? false { give[key] = nil }
+            give[String(firstHalf)] = to
+            give[String((cut + old.upperBound - 1) / 2)] = to
+            films[film]!.recipe.give = give
+        }
+        index()
+    }
+
+    private mutating func setOwner(_ s: SceneID, _ x: String) {
+        guard let f = films[s.film], let k = f.index(of: s.start) else { return }
+        let r = f.range(k)
+        var give = (f.recipe.give ?? [:]).filter { !(Int($0.key).map(r.contains) ?? false) }
+        if x != s.film { give[String(f.anchor(k))] = x }
+        films[s.film]!.recipe.give = give.isEmpty ? nil : give
+        index()
+    }
+
+    private mutating func setOrder(_ x: String, _ seq: [SceneID]) {
+        films[x]!.recipe.order = seq.compactMap { s in
+            guard let f = films[s.film], let k = f.index(of: s.start) else { return nil }
+            return SceneRef(film: s.film == x ? nil : s.film, frame: f.anchor(k))
+        }
+        normalizeOrder(x)
+    }
+
+    /// No `order` when it is the one the film would have anyway.
+    private mutating func normalizeOrder(_ x: String) {
+        guard films[x]?.recipe.order != nil else { return }
+        let seq = sequence(of: x)
+        let o = films[x]!.recipe.order
+        films[x]!.recipe.order = nil
+        if sequence(of: x) != seq { films[x]!.recipe.order = o }
+    }
+}
