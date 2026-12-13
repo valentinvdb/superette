@@ -40,6 +40,8 @@ public struct FilmOutline: Sendable {
     public var adjusted: Set<Int> = []
     /// Blank film the analysis found: inclusive [first, last] pairs.
     public var blankRuns: [[Int]] = []
+    /// Per scene: the codes of its flags (dismissed or not).
+    public var flagCodes: [[String]] = []
 
     public init(name: String, plan url: URL, plan: FilmPlan, recipe: Recipe) {
         self.name = name
@@ -54,6 +56,7 @@ public struct FilmOutline: Sendable {
             return plan.scenes[k].flags.contains { !gone.contains($0.code) }
         })
         blankRuns = plan.blankRuns ?? []
+        flagCodes = plan.scenes.map { $0.flags.map(\.code) }
         let runs = recipe.removedRuns(of: plan)
         removed = Set(plan.scenes.indices.filter { k in
             let r = plan.range(ofScene: k)
@@ -173,10 +176,12 @@ public struct Organiser: Sendable {
 
     /// Fingerprint of everything film `x`'s export depends on: its scenes, their
     /// order and the recipes they come from.
-    public func exportHash(_ x: String) -> String {
+    /// `legacy`: as earlier versions computed it (their export records still count).
+    public func exportHash(_ x: String, legacy: Bool = false) -> String {
         let seq = sequence(of: x)
-        var parts = [films[x]?.recipe.contentHash ?? ""]
-        for name in Set(seq.map(\.film)).sorted() where name != x { parts.append(name + ":" + (films[name]?.recipe.contentHash ?? "")) }
+        let hash = { (r: Recipe?) in (legacy ? r?.legacyContentHash : r?.contentHash) ?? "" }
+        var parts = [hash(films[x]?.recipe)]
+        for name in Set(seq.map(\.film)).sorted() where name != x { parts.append(name + ":" + hash(films[name]?.recipe)) }
         parts.append(seq.map { "\($0.film)@\($0.start)" }.joined(separator: ","))
         let data = Data(parts.joined(separator: "|").utf8)
         return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()

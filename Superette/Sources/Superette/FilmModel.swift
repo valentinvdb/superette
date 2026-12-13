@@ -554,6 +554,51 @@ final class FilmModel {
         setLeftOut(out, scenes: [SceneID(film: openName, start: plan.scenes[k].start)])
     }
 
+    // MARK: reviewing
+
+    /// The film is marked as looked through.
+    func isReviewed(_ name: String) -> Bool { organiser().films[name]?.recipe.reviewed == true }
+
+    func setReviewed(_ on: Bool, film name: String) {
+        let old = organiser()
+        guard var r = old.films[name]?.recipe, (r.reviewed == true) != on else { return }
+        r.reviewed = on ? true : nil
+        commit([name: r], old: old)
+    }
+
+    /// The codes of the scene's flags, dismissed or not.
+    private func flagCodes(_ s: SceneID) -> [String] {
+        if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) { return plan.scenes[k].flags.map(\.code) }
+        guard let f = organiser().films[s.film], let k = f.index(of: s.start), f.flagCodes.indices.contains(k) else { return [] }
+        return f.flagCodes[k]
+    }
+
+    /// The scene has flags the user hasn't dismissed.
+    func isFlagged(_ s: SceneID) -> Bool { sceneInfo(s).flagged }
+
+    /// The scene had flags and they are all dismissed: it was checked.
+    func isChecked(_ s: SceneID) -> Bool { !flagCodes(s).isEmpty && !isFlagged(s) }
+
+    /// Marks scenes as checked (all their flags dismissed), or flags them again, as one undo step.
+    func setChecked(_ on: Bool, scenes: [SceneID]) {
+        let old = organiser()
+        var changes: [String: Recipe] = [:]
+        for s in scenes {
+            guard let (range, rec) = sceneRange(s) else { continue }
+            var r = changes[s.film] ?? rec
+            r.setChecked(on, codes: flagCodes(s), scene: range)
+            changes[s.film] = r
+        }
+        commit(changes.filter { $0.value.normalized() != old.films[$0.key]?.recipe.normalized() }, old: old)
+    }
+
+    /// Checks the flagged scenes, or flags them again when none is flagged any more.
+    func toggleChecked(_ scenes: [SceneID]) {
+        let withFlags = scenes.filter { !flagCodes($0).isEmpty }
+        guard !withFlags.isEmpty else { return }
+        setChecked(withFlags.contains(where: isFlagged), scenes: withFlags)
+    }
+
     /// The scene is blank film the analysis found.
     func isBlank(_ s: SceneID) -> Bool {
         guard let (r, _) = sceneRange(s), let f = organiser().films[s.film] else { return false }

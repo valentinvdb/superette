@@ -500,8 +500,12 @@ struct FilmHeader: View {
     var body: some View {
         let library = model.library
         if let it = library.item(named: name) {
-            FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: model.organiser().sequence(of: name).count,
-                    flagged: library.flagged(it), paused: library.paused, picture: library.thumbnails[name])
+            let o = model.organiser()
+            let seq = o.sequence(of: name)
+            let flagged = seq.filter { s in o.films[s.film].map { f in f.index(of: s.start).map(f.flagged.contains) ?? false } ?? false }.count
+            FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: seq.count,
+                    flagged: flagged, paused: library.paused, picture: library.thumbnails[name],
+                    reviewed: it.outline == nil || seq.isEmpty ? nil : model.isReviewed(name))
         }
     }
 }

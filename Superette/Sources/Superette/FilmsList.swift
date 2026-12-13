@@ -86,6 +86,11 @@ struct FilmsList: View {
             let allOut = scenes.allSatisfy(model.isLeftOut)
             let what = scenes.count > 1 ? "\(scenes.count) Scenes" : "Scene"
             m.append(.action(allOut ? "Bring Back \(what)" : "Leave Out \(what)") { model.setLeftOut(!allOut, scenes: scenes) })
+            if scenes.contains(where: model.isFlagged) {
+                m.append(.action("Mark \(what) as Checked") { model.setChecked(true, scenes: scenes) })
+            } else if scenes.contains(where: model.isChecked) {
+                m.append(.action("Flag \(what) Again") { model.setChecked(false, scenes: scenes) })
+            }
             m.append(.separator)
             if let i = seq.firstIndex(of: s), scenes.count == 1 {
                 m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
@@ -103,9 +108,13 @@ struct FilmsList: View {
             return m
         case .film(let name):
             guard let it = library.item(named: name) else { return [] }
-            var m: [MenuEntry] = [
-                .action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) },
-            ]
+            var m: [MenuEntry] = []
+            if it.outline != nil {
+                let done = model.isReviewed(name)
+                m.append(.action(done ? "Mark as Not Reviewed" : "Mark as Reviewed") { model.setReviewed(!done, film: name) })
+                m.append(.separator)
+            }
+            m.append(.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) })
             if library.status(it) == .exported || library.status(it) == .changed {
                 m.append(.action("Show Export in Finder") {
                     if let u = library.lastExport(it) { NSWorkspace.shared.activateFileViewerSelecting([u]) }
@@ -138,7 +147,7 @@ struct FilmsList: View {
             } else {
                 Picker("Show", selection: $lib.filter) {
                     ForEach(Library.Filter.allCases) { f in
-                        Text(f == .review && library.reviewCount > 0 ? "Review (\(library.reviewCount))" : f.rawValue).tag(f)
+                        Text(f == .review && library.reviewCount > 0 ? "To review (\(library.reviewCount))" : f.rawValue).tag(f)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -225,6 +234,8 @@ struct FilmRow: View {
     let flagged: Int
     let paused: Bool
     let picture: NSImage?
+    /// Marked as looked through; nil before the film is analysed (nothing to review yet).
+    var reviewed: Bool? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -237,6 +248,20 @@ struct FilmRow: View {
             }
             .frame(width: 56, height: 42)
             .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(alignment: .topLeading) {
+                // like unread mail: a dot until the film is marked reviewed, then a green tick
+                if reviewed == true {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+                        .font(.system(size: 14)).offset(x: -5, y: -5)
+                        .help("Reviewed")
+                } else if reviewed == false {
+                    Circle().fill(Color.accentColor).frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                        .offset(x: -4, y: -4)
+                        .help("Not reviewed yet (⇧⌘R marks it)")
+                }
+            }
             details
         }
     }

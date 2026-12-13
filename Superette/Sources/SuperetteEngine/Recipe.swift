@@ -111,6 +111,8 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var give: [String: String]?
     /// Scene names: a frame inside the scene -> its name.
     public var names: [String: String]?
+    /// The film has been looked through (a mark for the user; it changes nothing in the film).
+    public var reviewed: Bool?
 
     public init() {}
 
@@ -166,15 +168,37 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.order?.isEmpty == true { r.order = nil }
         if r.give?.isEmpty == true { r.give = nil }
         if r.names?.isEmpty == true { r.names = nil }
+        if r.reviewed == false { r.reviewed = nil }
         return r
     }
 
-    /// Fingerprint of the user's decisions (ignores formatting and neutral values).
-    public var contentHash: String {
+    /// Fingerprint of what the film's picture depends on (ignores formatting and neutral
+    /// values, and the review marks: dismissed flags and `reviewed` change nothing in it).
+    public var contentHash: String { hash(keepingDismissals: false) }
+
+    /// The fingerprint as earlier versions computed it (with dismissed flags), so their
+    /// export records still match.
+    public var legacyContentHash: String { hash(keepingDismissals: true) }
+
+    private func hash(keepingDismissals: Bool) -> String {
+        var r = normalized()
+        r.reviewed = nil
+        if !keepingDismissals { r.dismiss = nil }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
-        let data = (try? enc.encode(normalized())) ?? Data()
+        let data = (try? enc.encode(r)) ?? Data()
         return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Marks a scene (frames `r`) as checked: its flags `codes` are dismissed; or flagged again.
+    public mutating func setChecked(_ on: Bool, codes: [String], scene r: Range<Int>) {
+        var d = (dismiss ?? [:]).filter { !(Int($0.key).map(r.contains) ?? false) }
+        let old = (dismiss ?? [:]).filter { Int($0.key).map(r.contains) ?? false }
+        if on, !codes.isEmpty {
+            let key = old.keys.min { Int($0)! < Int($1)! } ?? String((r.lowerBound + r.upperBound) / 2)
+            d[key] = Array(Set(old.values.flatMap { $0 } + codes)).sorted()
+        }
+        dismiss = d.isEmpty ? nil : d
     }
 
     public func save(_ url: URL) throws {

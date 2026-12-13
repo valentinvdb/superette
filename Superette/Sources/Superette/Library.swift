@@ -47,7 +47,10 @@ final class Library {
     func status(_ it: Item) -> Status {
         guard it.progress == .ready else { return it.progress }
         if organiser.sequence(of: it.name).isEmpty { return .empty }
-        if let rec = it.record { return rec.recipeHash == organiser.exportHash(it.name) ? .exported : .changed }
+        if let rec = it.record {
+            let same = rec.recipeHash == organiser.exportHash(it.name) || rec.recipeHash == organiser.exportHash(it.name, legacy: true)
+            return same ? .exported : .changed
+        }
         if let c = it.olderExportChanged { return c ? .changed : .exported }
         return .ready
     }
@@ -61,6 +64,12 @@ final class Library {
 
     func item(named name: String) -> Item? { items.first { $0.name == name } }
 
+    /// The film is analysed and not marked reviewed yet.
+    func toReview(_ it: Item) -> Bool {
+        guard let f = organiser.films[it.name] else { return false }
+        return f.recipe.reviewed != true && status(it) != .empty
+    }
+
     /// The film's last export: its record's file, else one the Python tool wrote.
     func lastExport(_ it: Item) -> URL? {
         if let rec = it.record, FileManager.default.fileExists(atPath: rec.file) { return URL(fileURLWithPath: rec.file) }
@@ -68,7 +77,7 @@ final class Library {
     }
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", review = "Review", notExported = "Not exported"
+        case all = "All", review = "To review", notExported = "Not exported"
         var id: String { rawValue }
     }
 
@@ -102,12 +111,12 @@ final class Library {
     var shown: [Item] {
         switch filter {
         case .all: items
-        case .review: items.filter { flagged($0) > 0 }
+        case .review: items.filter(toReview)
         case .notExported: items.filter { status($0) != .exported && status($0) != .empty }
         }
     }
 
-    var reviewCount: Int { items.filter { flagged($0) > 0 }.count }
+    var reviewCount: Int { items.filter(toReview).count }
 
     func item(scan: URL) -> Item? { items.first { $0.files.scan.standardizedFileURL == scan.standardizedFileURL } }
 

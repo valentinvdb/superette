@@ -294,6 +294,10 @@ struct Inspector: View {
                             .help("Looked at it: don't flag this scene for this again")
                     }
                 }
+                if model.flags(k).count > 1, let s = model.currentScene {
+                    Button("Mark Scene as Checked", systemImage: "checkmark") { model.setChecked(true, scenes: [s]) }
+                        .help("Looked at it: dismiss all its flags (C)")
+                }
                 if model.hasDismissed() {
                     Button("Show dismissed flags again") { model.restoreFlags() }.buttonStyle(.link)
                 }

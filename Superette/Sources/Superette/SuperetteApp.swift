@@ -88,6 +88,17 @@ struct SuperetteApp: App {
                 }
                 .keyboardShortcut("x", modifiers: [])
                 .disabled(model.currentScene == nil)
+                Divider()
+                Button(model.currentScene.map(model.isChecked) == true ? "Flag Scene Again" : "Mark Scene as Checked") {
+                    if let s = model.currentScene { model.toggleChecked([s]) }
+                }
+                .keyboardShortcut("c", modifiers: [])
+                .disabled(model.currentScene.map { model.isFlagged($0) || model.isChecked($0) } != true)
+                Button(model.outputFilm.map(model.isReviewed) == true ? "Mark Film as Not Reviewed" : "Mark Film as Reviewed") {
+                    if let f = model.outputFilm { model.setReviewed(!model.isReviewed(f), film: f) }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.outputFilm == nil)
             }
             CommandMenu("View") {
                 Picker("Show", selection: Bindable(model).mode) {

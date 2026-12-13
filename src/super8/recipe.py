@@ -37,7 +37,7 @@ COLOR_KEYS = {
     "saturation": ((-1.0, 1.0), "+ more / - less; 0.2 = 20% more"),
 }
 STABILITY = ("off", "light", "normal", "strong")
-FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability", "keep", "remove", "order", "give", "names"}
+FILM_KEYS = {"fps", "look", "cuts", "scenes", "dismiss", "info", "stability", "keep", "remove", "order", "give", "names", "reviewed"}
 
 
 class RecipeError(ValueError):
