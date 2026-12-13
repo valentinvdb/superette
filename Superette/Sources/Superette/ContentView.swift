@@ -297,7 +297,7 @@ struct Inspector: View {
                 if model.hasDismissed() {
                     Button("Show dismissed flags again") { model.restoreFlags() }.buttonStyle(.link)
                 }
-                Toggle(isOn: Binding(get: { model.isRemoved(k) }, set: { model.setLeftOut($0, scene: k) })) {
+                Toggle(isOn: Binding(get: { model.isRemoved(model.scene) }, set: { model.setLeftOut($0, scene: model.scene) })) {
                     Text("Leave out of the film")
                     if model.isBlank(k) {
                         Text("Detected as blank film, e.g. where two reels were taped together.")

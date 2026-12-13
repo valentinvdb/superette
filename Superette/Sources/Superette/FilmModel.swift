@@ -529,7 +529,7 @@ final class FilmModel {
     // MARK: adjustments
 
     func sceneOverrides(_ k: Int? = nil) -> Overrides {
-        guard let plan else { return Overrides() }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return Overrides() }
         return recipe.sceneOverrides(k ?? scene, of: plan)
     }
 
@@ -537,14 +537,14 @@ final class FilmModel {
 
     /// Scene `k` is left out of the film entirely (blank film).
     func isRemoved(_ k: Int) -> Bool {
-        guard let plan else { return false }
+        guard let plan, plan.scenes.indices.contains(k) else { return false }
         let r = plan.range(ofScene: k)
         return recipe.removedRuns(of: plan).contains { $0.lowerBound <= r.lowerBound && $0.upperBound >= r.upperBound - 1 }
     }
 
     /// Scene `k` is blank film that was detected automatically (it can be kept).
     func isBlank(_ k: Int) -> Bool {
-        guard let plan else { return false }
+        guard let plan, plan.scenes.indices.contains(k) else { return false }
         let r = plan.range(ofScene: k)
         return (plan.blankRuns ?? []).contains { $0.count == 2 && $0[0] <= r.lowerBound && $0[1] >= r.upperBound - 1 }
     }
@@ -583,12 +583,12 @@ final class FilmModel {
     }
 
     func isAdjusted(_ k: Int) -> Bool {
-        guard let plan else { return false }
+        guard let plan, plan.scenes.indices.contains(k) else { return false }
         return !recipe.sceneOverrides(k, of: plan).normalized().isEmpty
     }
 
     func setScene(_ o: Overrides, scene k: Int? = nil) {
-        guard let plan else { return }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return }
         let k = k ?? scene
         recipe.setSceneOverrides(o, scene: k, of: plan)
         changed(scenes: [k])
@@ -750,7 +750,7 @@ final class FilmModel {
     /// Flags of scene `k` that the user hasn't dismissed (dismissals show at once,
     /// before the plan is rebuilt).
     func flags(_ k: Int? = nil) -> [FilmPlan.Flag] {
-        guard let plan else { return [] }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return [] }
         let k = k ?? scene
         let r = plan.range(ofScene: k)
         let gone = (recipe.dismiss ?? [:]).filter { Int($0.key).map { r.contains($0) } ?? false }.flatMap(\.value)
@@ -758,7 +758,7 @@ final class FilmModel {
     }
 
     func dismissFlag(_ code: String, scene k: Int? = nil) {
-        guard let plan else { return }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return }
         let k = k ?? scene
         let r = plan.range(ofScene: k)
         var d = recipe.dismiss ?? [:]
@@ -769,7 +769,7 @@ final class FilmModel {
     }
 
     func restoreFlags(scene k: Int? = nil) {
-        guard let plan else { return }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return }
         let r = plan.range(ofScene: k ?? scene)
         recipe.dismiss = (recipe.dismiss ?? [:]).filter { !(Int($0.key).map { r.contains($0) } ?? false) }
         if recipe.dismiss?.isEmpty == true { recipe.dismiss = nil }
@@ -777,7 +777,7 @@ final class FilmModel {
     }
 
     func hasDismissed(scene k: Int? = nil) -> Bool {
-        guard let plan else { return false }
+        guard let plan, plan.scenes.indices.contains(k ?? scene) else { return false }
         let r = plan.range(ofScene: k ?? scene)
         return (recipe.dismiss ?? [:]).keys.contains { Int($0).map { r.contains($0) } ?? false }
     }
