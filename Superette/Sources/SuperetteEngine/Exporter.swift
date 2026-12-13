@@ -144,12 +144,89 @@ public struct ExportSegment: @unchecked Sendable {
     public var source: FrameSource
     public var frames: Range<Int>
     public var kept: [Bool]
+    /// Chapters starting in this part: scan frame -> title (a scene and its name).
+    public var chapters: [Int: String]
 
-    public init(renderer: Renderer, source: FrameSource, frames: Range<Int>, kept: [Bool]) {
+    public init(renderer: Renderer, source: FrameSource, frames: Range<Int>, kept: [Bool], chapters: [Int: String] = [:]) {
         self.renderer = renderer
         self.source = source
         self.frames = frames
         self.kept = kept
+        self.chapters = chapters
+    }
+}
+
+/// The chapter track of an export: 3GPP text samples (as in .m4v files), one per chapter,
+/// linked to the video as its chapter list (QuickTime, Finder, most players).
+final class ChapterWriter {
+    let input: AVAssetWriterInput
+    private let format: CMFormatDescription
+
+    init?(writer: AVAssetWriter, video: AVAssetWriterInput, timescale: CMTimeScale, size: (Int, Int)) {
+        let ext: [CFString: Any] = [
+            kCMTextFormatDescriptionExtension_DisplayFlags: 0,
+            kCMTextFormatDescriptionExtension_BackgroundColor: [
+                kCMTextFormatDescriptionColor_Red: 0, kCMTextFormatDescriptionColor_Green: 0,
+                kCMTextFormatDescriptionColor_Blue: 0, kCMTextFormatDescriptionColor_Alpha: 255,
+            ],
+            kCMTextFormatDescriptionExtension_DefaultTextBox: [
+                kCMTextFormatDescriptionRect_Top: 0, kCMTextFormatDescriptionRect_Left: 0,
+                kCMTextFormatDescriptionRect_Bottom: size.1, kCMTextFormatDescriptionRect_Right: size.0,
+            ],
+            kCMTextFormatDescriptionExtension_DefaultStyle: [
+                kCMTextFormatDescriptionStyle_StartChar: 0, kCMTextFormatDescriptionStyle_EndChar: 0,
+                kCMTextFormatDescriptionStyle_Font: 1, kCMTextFormatDescriptionStyle_FontFace: 0,
+                kCMTextFormatDescriptionStyle_ForegroundColor: [
+                    kCMTextFormatDescriptionColor_Red: 255, kCMTextFormatDescriptionColor_Green: 255,
+                    kCMTextFormatDescriptionColor_Blue: 255, kCMTextFormatDescriptionColor_Alpha: 255,
+                ],
+                kCMTextFormatDescriptionStyle_FontSize: 12,
+            ],
+            kCMTextFormatDescriptionExtension_HorizontalJustification: 0,
+            kCMTextFormatDescriptionExtension_VerticalJustification: 0,
+            kCMTextFormatDescriptionExtension_FontTable: ["1": "Sans-Serif"],
+        ]
+        var fmt: CMFormatDescription?
+        guard CMFormatDescriptionCreate(allocator: nil, mediaType: kCMMediaType_Text, mediaSubType: kCMTextFormatType_3GText,
+                                        extensions: ext as CFDictionary, formatDescriptionOut: &fmt) == noErr, let fmt else { return nil }
+        let input = AVAssetWriterInput(mediaType: .text, outputSettings: nil, sourceFormatHint: fmt)
+        input.expectsMediaDataInRealTime = false
+        input.marksOutputTrackAsEnabled = false
+        input.mediaTimeScale = timescale
+        input.naturalSize = CGSize(width: size.0, height: size.1)
+        // stored apart from the video, so the writer doesn't hold the video back to interleave it
+        input.mediaDataLocation = .beforeMainMediaDataNotInterleaved
+        guard writer.canAdd(input) else { return nil }
+        writer.add(input)
+        guard video.canAddTrackAssociation(withTrackOf: input, type: AVAssetTrack.AssociationType.chapterList.rawValue) else { return nil }
+        video.addTrackAssociation(withTrackOf: input, type: AVAssetTrack.AssociationType.chapterList.rawValue)
+        self.input = input
+        format = fmt
+    }
+
+    /// One chapter: its title from `start` for `duration`.
+    func append(_ title: String, start: CMTime, duration: CMTime, writer: AVAssetWriter) throws {
+        let text = Array(title.utf8)
+        // 3GPP timed text: big-endian length, then the UTF-8 text
+        let bytes: [UInt8] = [UInt8(text.count >> 8 & 0xFF), UInt8(text.count & 0xFF)] + text
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes.count, blockAllocator: nil,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: bytes.count, flags: 0,
+                                                 blockBufferOut: &block) == noErr, let block,
+              CMBlockBufferReplaceDataBytes(with: bytes, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count) == noErr
+        else { throw EngineError("can't make a chapter") }
+        var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: start, decodeTimeStamp: .invalid)
+        var size = bytes.count
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreate(allocator: nil, dataBuffer: block, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
+                                   formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                   sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample
+        else { throw EngineError("can't make a chapter") }
+        while !input.isReadyForMoreMediaData {
+            if writer.status == .failed { throw writer.error ?? EngineError("encoder failed") }
+            try await_(0.002)
+        }
+        guard input.append(sample) else { throw EngineError("chapter refused: \(writer.error?.localizedDescription ?? "")") }
     }
 }
 
@@ -227,8 +304,34 @@ public enum Exporter {
         ])
         writer.add(input)
         if let info { writer.metadata = info.metadataItems(mp4: preset.fileType == .mp4) }
+
+        // chapters: where each one starts, counted in film frames written (left-out frames don't count)
+        var marks: [(title: String, at: Int)] = []
+        var count = 0
+        for seg in segments {
+            for i in seg.frames {
+                if let t = seg.chapters[i] {
+                    if marks.last?.at == count { marks.removeLast() }  // the one before had no frames
+                    marks.append((t, count))
+                }
+                if seg.kept[i] { count += 1 }
+            }
+        }
+        if marks.last?.at == count { marks.removeLast() }
+        // output frame where film frame `w` starts (frames are repeated to reach the output rate)
+        func outputStart(_ w: Int) -> CMTime {
+            CMTime(value: CMTimeValue(Int((Double(w) * outFPS / fps - 1e-9).rounded(.down)) + 1) * 1000, timescale: timescale)
+        }
+        let chapters = marks.count >= 2 ? ChapterWriter(writer: writer, video: input, timescale: timescale, size: (w, h)) : nil
         guard writer.startWriting() else { throw EngineError("can't write \(tmp.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
         writer.startSession(atSourceTime: .zero)
+        if let chapters {
+            for (k, m) in marks.enumerated() {
+                let start = outputStart(m.at), end = outputStart(k + 1 < marks.count ? marks[k + 1].at : count)
+                try chapters.append(m.title, start: start, duration: CMTimeSubtract(end, start), writer: writer)
+            }
+            chapters.input.markAsFinished()
+        }
 
         let expected = segments.reduce(0) { n, s in n + s.frames.filter { s.kept[$0] }.count }
         var written = 0, appended = 0
@@ -320,6 +423,12 @@ public enum Exporter {
         guard let fx = o.films[x], let first = seq.first.flatMap({ o.films[$0.film] }) else { throw EngineError("\(x): no scenes to export") }
         var loaded: [String: (FilmPlan, Renderer, FrameSource, [Bool])] = [:]
         var segs: [ExportSegment] = []
+        let label = { (s: SceneID) -> String in
+            let k = (o.films[s.film]?.index(of: s.start) ?? 0)
+            if let f = o.films[s.film], case let n = f.recipe.name(of: f.range(k)), !n.isEmpty { return n }
+            let film = o.films[s.film]?.recipe.infoText("title") ?? ""
+            return s.film == x ? "Scene \(k + 1)" : "Scene \(k + 1), \(film.isEmpty ? s.film : film)"
+        }
         for s in seq {
             guard let f = o.films[s.film], let k = f.index(of: s.start) else { continue }
             if loaded[s.film] == nil {
@@ -336,6 +445,7 @@ public enum Exporter {
             } else {
                 segs.append(ExportSegment(renderer: r, source: src, frames: range, kept: kept))
             }
+            segs[segs.count - 1].chapters[range.lowerBound] = label(s)
         }
         let own = seq.contains { $0.film == x } ? fx : first
         return (segs, (own.outputSize[0], own.outputSize[1]), fx.fps)

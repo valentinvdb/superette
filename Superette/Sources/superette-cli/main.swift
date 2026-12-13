@@ -159,7 +159,7 @@ if command == "analyse" || command == "plan" {
             print("-> \(files.plan.path)")
         }
     } catch {
-        fail("\(error.localizedDescription)")
+        fail("\(error.localizedDescription) \((error as NSError).userInfo)")
     }
     exit(0)
 }
@@ -203,5 +203,5 @@ do {
         exit(1)
     }
 } catch {
-    fail("\(error.localizedDescription)")
+    fail("\(error.localizedDescription) \((error as NSError).userInfo)")
 }
