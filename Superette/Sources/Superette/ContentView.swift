@@ -318,7 +318,7 @@ struct ContactSheet: View {
                         .onTapGesture { model.open(scene: s) }
                         .draggable(s.dragText)
                         .dropDestination(for: String.self) { items, _ in
-                            let moving = items.compactMap(SceneID.init(dragText:)).filter { $0 != s }
+                            let moving = SceneID.dragged(items).filter { $0 != s }
                             guard !moving.isEmpty else { return false }
                             model.moveScenes(moving, to: film, before: s)
                             return true

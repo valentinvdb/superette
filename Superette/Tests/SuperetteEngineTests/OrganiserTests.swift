@@ -53,4 +53,11 @@ struct OrganiserTests {
         #expect(o2.sequence(of: "b").isEmpty)
         #expect(o2.sequence(of: "a") == ids("a", [0, 100, 200, 300]) + ids("b", [50, 0, 20]))
     }
+
+    @Test func moveSeveralScenesAtOnce() {
+        var o = library()
+        o.move(ids("a", [100, 300]), to: "b", before: SceneID(film: "b", start: 50))
+        #expect(o.sequence(of: "a") == ids("a", [0, 200]))
+        #expect(o.sequence(of: "b") == [SceneID(film: "b", start: 0)] + ids("a", [100, 300]) + [SceneID(film: "b", start: 50)])
+    }
 }

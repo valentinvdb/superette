@@ -13,6 +13,11 @@ extension SceneID {
     /// What a scene row carries when dragged.
     var dragText: String { "superette-scene\t\(film)\t\(start)" }
 
+    /// Several dragged scenes: one per line.
+    static func dragged(_ items: [String]) -> [SceneID] {
+        items.flatMap { $0.split(separator: "\n").compactMap { SceneID(dragText: String($0)) } }
+    }
+
     init?(dragText t: String) {
         let p = t.split(separator: "\t", omittingEmptySubsequences: false)
         guard p.count == 3, p[0] == "superette-scene", let s = Int(p[2]) else { return nil }
@@ -24,18 +29,31 @@ struct FilmsList: View {
     let model: FilmModel
     var library: Library { model.library }
     @State private var expanded = Set<String>()
+    /// The rows selected: ⌘-click and ⇧-click add scenes, to move several at once.
+    @State private var selected = Set<SidebarSelection>()
 
-    var selection: Binding<SidebarSelection?> {
-        Binding(get: {
-            if let s = model.currentScene, model.preparing == nil { return .scene(s) }
-            return model.preparingFiles.map { .film($0.name) }
-        }, set: { sel in
-            switch sel {
+    var selection: Binding<Set<SidebarSelection>> {
+        Binding(get: { selected }, set: { new in
+            let added = new.subtracting(selected)
+            selected = new
+            // show the row just clicked (or the only one)
+            switch added.count == 1 ? added.first : (new.count == 1 ? new.first : nil) {
             case .film(let name)?: if name != model.outputFilm { model.openFilm(name) }
             case .scene(let s)?: if s != model.currentScene { model.open(scene: s) }
             case nil: break
             }
         })
+    }
+
+    /// Selected scenes in the order the list shows them.
+    var selectedScenes: [SceneID] {
+        let o = model.organiser()
+        return library.shown.flatMap { o.sequence(of: $0.name) }.filter { selected.contains(.scene($0)) }
+    }
+
+    /// What a row's drag or menu acts on: the selection when the row is part of it, else the row alone.
+    func acting(on s: SceneID) -> [SceneID] {
+        selected.contains(.scene(s)) && selectedScenes.count > 1 ? selectedScenes : [s]
     }
 
     func expandedBinding(_ name: String) -> Binding<Bool> {
@@ -49,7 +67,7 @@ struct FilmsList: View {
     }
 
     func drop(_ items: [String], into film: String, before: SceneID?) -> Bool {
-        let scenes = items.compactMap(SceneID.init(dragText:)).filter { $0 != before }
+        let scenes = SceneID.dragged(items).filter { $0 != before }
         guard !scenes.isEmpty else { return false }
         model.moveScenes(scenes, to: film, before: before)
         expanded.insert(film)
@@ -63,10 +81,11 @@ struct FilmsList: View {
             Button("Move Down") { model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil) }
                 .disabled(i + 1 >= seq.count)
         }
-        Menu("Move to Film") {
+        let scenes = acting(on: s)
+        Menu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film") {
             ForEach(library.items.filter { $0.outline != nil && $0.name != film }) { other in
                 Button(other.name) {
-                    model.moveScenes([s], to: other.name)
+                    model.moveScenes(scenes, to: other.name)
                     expanded.insert(other.name)
                 }
             }
@@ -124,7 +143,7 @@ struct FilmsList: View {
                             ForEach(Array(seq.enumerated()), id: \.element) { n, s in
                                 SceneRow(model: model, scene: s, number: n + 1, home: it.name)
                                     .tag(SidebarSelection.scene(s))
-                                    .draggable(s.dragText)
+                                    .draggable(acting(on: s).map(\.dragText).joined(separator: "\n"))
                                     .dropDestination(for: String.self) { items, _ in
                                         drop(items, into: it.name, before: s)
                                     }
@@ -140,8 +159,9 @@ struct FilmsList: View {
                     }
                 }
                 .onChange(of: model.currentScene, initial: true) {
-                    // show the scene on screen in its film's drawer
+                    // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
+                    if let s = model.currentScene, !selected.contains(.scene(s)) { selected = [.scene(s)] }
                 }
                 .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
                 .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }
