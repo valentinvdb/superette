@@ -73,6 +73,21 @@ struct FilmsList: View {
         return true
     }
 
+    /// Asks for the film's new name.
+    func renameFilm(_ name: String) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Film"
+        alert.informativeText = "The name is shown here, written into the exported file and used for its file name. Leave it empty to go back to the scan's name (\(name))."
+        let field = NSTextField(string: model.title(of: name))
+        field.placeholderString = name
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn { model.rename(name, to: field.stringValue) }
+    }
+
     /// Right-click menu of a row (`selection`: what it acts on).
     func menu(for row: SidebarRow, selection: Set<SidebarSelection>) -> [MenuEntry] {
         let others = { (film: String) in library.items.filter { $0.outline != nil && $0.name != film } }
@@ -99,10 +114,13 @@ struct FilmsList: View {
             return m
         case .film(let name):
             guard let it = library.item(named: name) else { return [] }
-            var m: [MenuEntry] = [.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }]
+            var m: [MenuEntry] = [
+                .action("Rename…", enabled: it.outline != nil) { renameFilm(name) },
+                .action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) },
+            ]
             if library.status(it) == .exported || library.status(it) == .changed {
                 m.append(.action("Show Export in Finder") {
-                    if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                    if let u = library.lastExport(it) { NSWorkspace.shared.activateFileViewerSelecting([u]) }
                 })
             }
             if it.outline != nil, !model.organiser().sequence(of: name).isEmpty {
@@ -142,7 +160,8 @@ struct FilmsList: View {
                              setSelected: { sel, shown in select(sel, shown: shown) },
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
                              menu: { row, sel in menu(for: row, selection: sel) },
-                             drop: { scenes, film, before in drop(scenes, into: film, before: before) })
+                             drop: { scenes, film, before in drop(scenes, into: film, before: before) },
+                             rename: { renameFilm($0) })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
@@ -209,6 +228,7 @@ struct SceneThumb: View {
 
 struct FilmRow: View {
     let item: Library.Item
+    var title = ""
     let status: Library.Status
     let scenes: Int
     let flagged: Int
@@ -233,7 +253,10 @@ struct FilmRow: View {
     var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(item.name).lineLimit(2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title.isEmpty ? item.name : title).lineLimit(2)
+                    if !title.isEmpty { Text(item.name).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
+                }
                 Spacer(minLength: 4)
                 if flagged > 0 {
                     Label("\(flagged)", systemImage: "flag.fill").labelStyle(.titleAndIcon)

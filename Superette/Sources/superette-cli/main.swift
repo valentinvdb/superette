@@ -182,7 +182,7 @@ do {
         guard let preset = ExportPreset(rawValue: presetArg ?? "highQuality") else { fail("unknown preset \(presetArg!)") }
         let rate = rateArg.flatMap(Double.init)
         if rateArg != nil, rate == nil || rate! < film.fps { fail("--rate needs a frame rate at least the film's (\(film.fps))") }
-        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: rate ?? film.fps, ext: preset.fileExtension)
+        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: rate ?? film.fps, ext: preset.fileExtension, title: film.recipe.infoText("title"))
         try await export(film, out: out, range: range, preset: preset, rate: rate)
     case "thumbs":
         let dir = URL(fileURLWithPath: outArg ?? "thumbs")

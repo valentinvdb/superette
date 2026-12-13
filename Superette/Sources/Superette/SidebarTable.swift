@@ -41,6 +41,7 @@ struct SidebarTable: NSViewRepresentable {
     var toggle: (String) -> Void
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
     var drop: ([SceneID], String, SceneID?) -> Bool
+    var rename: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -64,6 +65,8 @@ struct SidebarTable: NSViewRepresentable {
         m.delegate = context.coordinator
         table.menu = m
         context.coordinator.table = table
+        table.target = context.coordinator
+        table.doubleAction = #selector(Coordinator.doubleClicked)
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -137,6 +140,16 @@ struct SidebarTable: NSViewRepresentable {
             }
         }
 
+        /// A film is selected only on its own (a drag over films selects nothing new).
+        func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+            guard proposed.count > 1 else { return proposed }
+            let scenes = proposed.filteredIndexSet { i in
+                guard rows.indices.contains(i), case .scene = rows[i] else { return false }
+                return true
+            }
+            return scenes.isEmpty ? tableView.selectedRowIndexes : scenes
+        }
+
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !syncing, let table else { return }
             let sel = Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].selection : nil })
@@ -145,6 +158,12 @@ struct SidebarTable: NSViewRepresentable {
                 clicked >= 0 && clicked < rows.count && table.selectedRowIndexes.contains(clicked) ? rows[clicked].selection
                 : sel.count == 1 ? sel.first : nil
             parent.setSelected(sel, shown)
+        }
+
+        /// Double-click on a film: rename it.
+        @objc func doubleClicked() {
+            guard let table, rows.indices.contains(table.clickedRow), case .film(let name) = rows[table.clickedRow] else { return }
+            parent.rename(name)
         }
 
         // MARK: drag and drop
@@ -310,7 +329,7 @@ struct FilmHeader: View {
     var body: some View {
         let library = model.library
         if let it = library.item(named: name) {
-            FilmRow(item: it, status: library.status(it), scenes: model.organiser().sequence(of: name).count,
+            FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: model.organiser().sequence(of: name).count,
                     flagged: library.flagged(it), paused: library.paused, picture: library.thumbnails[name])
         }
     }

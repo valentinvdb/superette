@@ -61,6 +61,12 @@ final class Library {
 
     func item(named name: String) -> Item? { items.first { $0.name == name } }
 
+    /// The film's last export: its record's file, else one the Python tool wrote.
+    func lastExport(_ it: Item) -> URL? {
+        if let rec = it.record, FileManager.default.fileExists(atPath: rec.file) { return URL(fileURLWithPath: rec.file) }
+        return it.files.latestOutput()?.0
+    }
+
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", review = "Review", notExported = "Not exported"
         var id: String { rawValue }
@@ -366,7 +372,7 @@ final class Library {
                 let work = Task.detached(priority: .utility) { () throws -> Void in
                     let recipe = organiser.films[files.name]?.recipe ?? Recipe()
                     let (segs, size, fps) = try await Exporter.segments(of: files.name, organiser: organiser)
-                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension)
+                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension, title: recipe.infoText("title"))
                     let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
                                                       info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }

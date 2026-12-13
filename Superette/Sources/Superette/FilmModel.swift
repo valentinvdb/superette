@@ -386,6 +386,19 @@ final class FilmModel {
 
     func mergeFilm(_ a: String, into x: String) { organise { $0.merge(a, into: x) } }
 
+    /// The film's own name (its recipe's title): shown in the list, written into its
+    /// export and used for the export's file name. Empty: back to the scan's name.
+    func title(of name: String) -> String {
+        name == openName ? recipe.infoText("title") : organiser().films[name]?.recipe.infoText("title") ?? ""
+    }
+
+    func rename(_ name: String, to title: String) {
+        let old = organiser()
+        guard var r = old.films[name]?.recipe, r.infoText("title") != title else { return }
+        r.setInfo("title", title)
+        commit([name: r], old: old)
+    }
+
     func sendHome(_ s: SceneID) { organise { $0.sendHome(s) } }
 
     // MARK: playback
@@ -792,7 +805,8 @@ final class FilmModel {
     func defaultExportURL() -> URL? {
         guard let name = outputFilm, let planURL = outputPlanURL else { return nil }
         let fps = name == openName ? self.fps : organiser().films[name]?.fps ?? self.fps
-        return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension)
+        let title = organiser().films[name]?.recipe.infoText("title")
+        return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension, title: title)
     }
 
     private var outputPlanURL: URL? {

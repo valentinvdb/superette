@@ -107,9 +107,19 @@ public struct FilmFiles: Sendable {
 
     /// `<name>_<rate>fps.<ext>`, as the Python tool names its output (the rate is the
     /// file's: the standard rate when frames are repeated to reach one).
-    public func output(fps: Double, ext: String = "mp4", in folder: URL? = nil) -> URL {
+    /// `title`: the film's own name (the recipe's title), used instead of the scan's when set.
+    public func output(fps: Double, ext: String = "mp4", title: String? = nil, in folder: URL? = nil) -> URL {
         let f = fps == fps.rounded() ? String(Int(fps)) : String(fps)
-        return (folder ?? self.folder).appendingPathComponent("\(name)_\(f)fps.\(ext)")
+        let base = title.map(Self.fileName).flatMap { $0.isEmpty ? nil : $0 } ?? name
+        return (folder ?? self.folder).appendingPathComponent("\(base)_\(f)fps.\(ext)")
+    }
+
+    /// A title as a file name: no slashes or colons, no leading dot.
+    public static func fileName(_ title: String) -> String {
+        var s = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        while s.hasPrefix(".") { s.removeFirst() }
+        return s
     }
 
     /// The most recent export of the film in its folder, whatever its rate or format.
