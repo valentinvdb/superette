@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SuperetteEngine
 import SwiftUI
 
@@ -143,11 +144,27 @@ struct FilmsList: View {
                             ForEach(Array(seq.enumerated()), id: \.element) { n, s in
                                 SceneRow(model: model, scene: s, number: n + 1, home: it.name)
                                     .tag(SidebarSelection.scene(s))
-                                    .draggable(acting(on: s).map(\.dragText).joined(separator: "\n"))
-                                    .dropDestination(for: String.self) { items, _ in
-                                        drop(items, into: it.name, before: s)
-                                    }
+                                    .itemProvider { NSItemProvider(object: s.dragText as NSString) }
                                     .contextMenu { sceneMenu(s, in: it.name, seq: seq) }
+                            }
+                            // within the film: the list's own reordering (rows make room while dragging)
+                            .onMove { from, to in
+                                let moving = from.map { seq[$0] }
+                                let before = seq[min(to, seq.count)...].first { !moving.contains($0) }
+                                withAnimation { model.moveScenes(moving, to: it.name, before: before) }
+                            }
+                            // from another film
+                            .onInsert(of: [.plainText]) { at, providers in
+                                let before = at < seq.count ? seq[at] : nil
+                                Task { @MainActor in
+                                    var texts: [String] = []
+                                    for p in providers {
+                                        if let t = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? Data,
+                                           let str = String(data: t, encoding: .utf8) { texts.append(str) }
+                                        else if let t = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String { texts.append(t) }
+                                    }
+                                    _ = withAnimation { drop(texts, into: it.name, before: before) }
+                                }
                             }
                         } label: {
                             FilmRow(item: it, status: library.status(it), scenes: model.organiser().sequence(of: it.name).count,
@@ -163,6 +180,7 @@ struct FilmsList: View {
                     if let f = model.outputFilm { expanded.insert(f) }
                     if let s = model.currentScene, !selected.contains(.scene(s)) { selected = [.scene(s)] }
                 }
+                .background(GapFeedback())
                 .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
                 .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }
                 Divider()
@@ -181,7 +199,10 @@ struct SceneRow: View {
 
     var body: some View {
         let info = model.sceneInfo(scene)
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption).foregroundStyle(.tertiary)
+                .help("Drag to move the scene; ⌘-click to move several")
             SceneThumb(model: model, scene: scene)
                 .frame(width: 64)
                 .opacity(info.removed ? 0.35 : 1)
@@ -327,4 +348,36 @@ func chooseLibraryFolder(_ library: Library) {
     panel.message = "Choose the folder with your scanned films"
     panel.prompt = "Choose"
     if panel.runModal() == .OK, let url = panel.url { library.setRoot(url) }
+}
+
+/// The list's rows move apart to make room for a dragged scene (as Preview's page
+/// thumbnails do) instead of showing an insertion line.
+struct GapFeedback: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { apply(from: v) }
+        return v
+    }
+
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { apply(from: v) }
+    }
+
+    private func apply(from v: NSView) {
+        // the list is the table view next to (or above) this background view
+        var node: NSView? = v
+        while let n = node {
+            if let t = find(in: n) {
+                if t.draggingDestinationFeedbackStyle != .gap { t.draggingDestinationFeedbackStyle = .gap }
+                return
+            }
+            node = n.superview
+        }
+    }
+
+    private func find(in v: NSView) -> NSTableView? {
+        if let t = v as? NSTableView { return t }
+        for s in v.subviews { if let t = find(in: s) { return t } }
+        return nil
+    }
 }
