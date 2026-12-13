@@ -33,28 +33,26 @@ struct FilmsList: View {
     /// The rows selected: ⌘-click and ⇧-click add scenes, to move several at once.
     @State private var selected = Set<SidebarSelection>()
 
-    var selection: Binding<Set<SidebarSelection>> {
-        Binding(get: { selected }, set: { new in
-            let added = new.subtracting(selected)
-            selected = new
-            // show the row just clicked (or the only one)
-            switch added.count == 1 ? added.first : (new.count == 1 ? new.first : nil) {
-            case .film(let name)?: if name != model.outputFilm { model.openFilm(name) }
-            case .scene(let s)?: if s != model.currentScene { model.open(scene: s) }
-            case nil: break
-            }
-        })
+    /// The table's selection changed: keep it, and show the row just clicked (or the only one).
+    func select(_ new: Set<SidebarSelection>, shown: SidebarSelection?) {
+        selected = new
+        switch shown {
+        case .film(let name)?: if name != model.outputFilm { model.openFilm(name) }
+        case .scene(let s)?: if s != model.currentScene { model.open(scene: s) }
+        case nil: break
+        }
     }
 
-    /// Selected scenes in the order the list shows them.
-    var selectedScenes: [SceneID] {
+    /// The lines of the table: each film, and the scenes of open drawers.
+    var rows: [SidebarRow] {
         let o = model.organiser()
-        return library.shown.flatMap { o.sequence(of: $0.name) }.filter { selected.contains(.scene($0)) }
-    }
-
-    /// What a row's drag or menu acts on: the selection when the row is part of it, else the row alone.
-    func acting(on s: SceneID) -> [SceneID] {
-        selected.contains(.scene(s)) && selectedScenes.count > 1 ? selectedScenes : [s]
+        var out: [SidebarRow] = []
+        for it in library.shown {
+            out.append(.film(it.name))
+            guard expanded.contains(it.name) else { continue }
+            for (n, s) in o.sequence(of: it.name).enumerated() { out.append(.scene(s, home: it.name, number: n + 1)) }
+        }
+        return out
     }
 
     func expandedBinding(_ name: String) -> Binding<Bool> {
@@ -67,53 +65,56 @@ struct FilmsList: View {
         return Array(Set(expanded.flatMap { o.sequence(of: $0).map(\.film) })).filter { $0 != model.openName }
     }
 
-    func drop(_ items: [String], into film: String, before: SceneID?) -> Bool {
-        let scenes = SceneID.dragged(items).filter { $0 != before }
+    func drop(_ scenes: [SceneID], into film: String, before: SceneID?) -> Bool {
+        let scenes = scenes.filter { $0 != before }
         guard !scenes.isEmpty else { return false }
         model.moveScenes(scenes, to: film, before: before)
         expanded.insert(film)
         return true
     }
 
-    @ViewBuilder
-    func sceneMenu(_ s: SceneID, in film: String, seq: [SceneID]) -> some View {
-        if let i = seq.firstIndex(of: s) {
-            Button("Move Up") { model.moveScenes([s], to: film, before: seq[i - 1]) }.disabled(i == 0)
-            Button("Move Down") { model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil) }
-                .disabled(i + 1 >= seq.count)
-        }
-        let scenes = acting(on: s)
-        Menu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film") {
-            ForEach(library.items.filter { $0.outline != nil && $0.name != film }) { other in
-                Button(other.name) {
+    /// Right-click menu of a row (`selection`: what it acts on).
+    func menu(for row: SidebarRow, selection: Set<SidebarSelection>) -> [MenuEntry] {
+        let others = { (film: String) in library.items.filter { $0.outline != nil && $0.name != film } }
+        switch row {
+        case .scene(let s, let film, _):
+            let o = model.organiser()
+            let seq = o.sequence(of: film)
+            var scenes = library.shown.flatMap { o.sequence(of: $0.name) }.filter { selection.contains(.scene($0)) }
+            if scenes.isEmpty { scenes = [s] }
+            var m: [MenuEntry] = []
+            if let i = seq.firstIndex(of: s), scenes.count == 1 {
+                m.append(.action("Move Up", enabled: i > 0) { model.moveScenes([s], to: film, before: seq[i - 1]) })
+                m.append(.action("Move Down", enabled: i + 1 < seq.count) {
+                    model.moveScenes([s], to: film, before: i + 2 < seq.count ? seq[i + 2] : nil)
+                })
+            }
+            m.append(.submenu(scenes.count > 1 ? "Move \(scenes.count) Scenes to Film" : "Move to Film", others(film).map { other in
+                .action(other.name) {
                     model.moveScenes(scenes, to: other.name)
                     expanded.insert(other.name)
                 }
+            }))
+            if s.film != film, scenes.count == 1 { m.append(.action("Back to \(s.film)") { model.sendHome(s) }) }
+            return m
+        case .film(let name):
+            guard let it = library.item(named: name) else { return [] }
+            var m: [MenuEntry] = [.action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }]
+            if library.status(it) == .exported || library.status(it) == .changed {
+                m.append(.action("Show Export in Finder") {
+                    if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                })
             }
-        }
-        if s.film != film {
-            Button("Back to \(s.film)") { model.sendHome(s) }
-        }
-    }
-
-    @ViewBuilder
-    func filmMenu(_ it: Library.Item) -> some View {
-        Button("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) }
-        if library.status(it) == .exported || library.status(it) == .changed {
-            Button("Show Export in Finder") {
-                if let (u, _) = it.files.latestOutput() { NSWorkspace.shared.activateFileViewerSelecting([u]) }
-            }
-        }
-        if it.outline != nil, !model.organiser().sequence(of: it.name).isEmpty {
-            Divider()
-            Menu("Add All Scenes to Film") {
-                ForEach(library.items.filter { $0.outline != nil && $0.name != it.name }) { other in
-                    Button(other.name) {
-                        model.mergeFilm(it.name, into: other.name)
+            if it.outline != nil, !model.organiser().sequence(of: name).isEmpty {
+                m.append(.separator)
+                m.append(.submenu("Add All Scenes to Film", others(name).map { other in
+                    .action(other.name) {
+                        model.mergeFilm(name, into: other.name)
                         expanded.insert(other.name)
                     }
-                }
+                }))
             }
+            return m
         }
     }
 
@@ -137,50 +138,16 @@ struct FilmsList: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .padding(8)
-                List(selection: selection) {
-                    ForEach(library.shown) { it in
-                        DisclosureGroup(isExpanded: expandedBinding(it.name)) {
-                            let seq = model.organiser().sequence(of: it.name)
-                            ForEach(Array(seq.enumerated()), id: \.element) { n, s in
-                                SceneRow(model: model, scene: s, number: n + 1, home: it.name)
-                                    .tag(SidebarSelection.scene(s))
-                                    .itemProvider { NSItemProvider(object: s.dragText as NSString) }
-                                    .contextMenu { sceneMenu(s, in: it.name, seq: seq) }
-                            }
-                            // within the film: the list's own reordering (rows make room while dragging)
-                            .onMove { from, to in
-                                let moving = from.map { seq[$0] }
-                                let before = seq[min(to, seq.count)...].first { !moving.contains($0) }
-                                withAnimation { model.moveScenes(moving, to: it.name, before: before) }
-                            }
-                            // from another film
-                            .onInsert(of: [.plainText]) { at, providers in
-                                let before = at < seq.count ? seq[at] : nil
-                                Task { @MainActor in
-                                    var texts: [String] = []
-                                    for p in providers {
-                                        if let t = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? Data,
-                                           let str = String(data: t, encoding: .utf8) { texts.append(str) }
-                                        else if let t = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String { texts.append(t) }
-                                    }
-                                    _ = withAnimation { drop(texts, into: it.name, before: before) }
-                                }
-                            }
-                        } label: {
-                            FilmRow(item: it, status: library.status(it), scenes: model.organiser().sequence(of: it.name).count,
-                                    flagged: library.flagged(it), paused: library.paused, picture: library.thumbnails[it.name])
-                                .tag(SidebarSelection.film(it.name))
-                                .dropDestination(for: String.self) { items, _ in drop(items, into: it.name, before: nil) }
-                                .contextMenu { filmMenu(it) }
-                        }
-                    }
-                }
+                SidebarTable(model: model, rows: rows, selected: selected, expanded: expanded,
+                             setSelected: { sel, shown in select(sel, shown: shown) },
+                             toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
+                             menu: { row, sel in menu(for: row, selection: sel) },
+                             drop: { scenes, film, before in drop(scenes, into: film, before: before) })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
                     if let f = model.outputFilm { expanded.insert(f) }
                     if let s = model.currentScene, !selected.contains(.scene(s)) { selected = [.scene(s)] }
                 }
-                .background(GapFeedback())
                 .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
                 .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }
                 Divider()
@@ -348,36 +315,4 @@ func chooseLibraryFolder(_ library: Library) {
     panel.message = "Choose the folder with your scanned films"
     panel.prompt = "Choose"
     if panel.runModal() == .OK, let url = panel.url { library.setRoot(url) }
-}
-
-/// The list's rows move apart to make room for a dragged scene (as Preview's page
-/// thumbnails do) instead of showing an insertion line.
-struct GapFeedback: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async { apply(from: v) }
-        return v
-    }
-
-    func updateNSView(_ v: NSView, context: Context) {
-        DispatchQueue.main.async { apply(from: v) }
-    }
-
-    private func apply(from v: NSView) {
-        // the list is the table view next to (or above) this background view
-        var node: NSView? = v
-        while let n = node {
-            if let t = find(in: n) {
-                if t.draggingDestinationFeedbackStyle != .gap { t.draggingDestinationFeedbackStyle = .gap }
-                return
-            }
-            node = n.superview
-        }
-    }
-
-    private func find(in v: NSView) -> NSTableView? {
-        if let t = v as? NSTableView { return t }
-        for s in v.subviews { if let t = find(in: s) { return t } }
-        return nil
-    }
 }
