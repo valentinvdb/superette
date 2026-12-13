@@ -20,7 +20,7 @@ final class FilmModel {
     /// While a scan is being analysed: progress 0...1 and what is happening.
     var preparing: (fraction: Double, what: String)? {
         guard let f = preparingFiles else { return nil }
-        return library.analysing[f.name] ?? (1, "Opening")
+        return library.analysing[f.name] ?? (0, "Opening the scan")
     }
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
 

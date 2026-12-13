@@ -153,6 +153,59 @@ struct ExportOptions: View {
     }
 }
 
+/// The analysis as a checklist: steps done get a green tick, the one under way its own progress bar.
+struct AnalysisSteps: View {
+    let fraction: Double
+    let what: String
+
+    /// Each step: its title, and the share of the overall progress it covers (as the engine reports it).
+    private static let steps: [(title: String, from: Double, to: Double)] = [
+        ("Opening the scan", 0, 0),
+        ("Finding the sprocket holes and picture borders", 0, 0.28),
+        ("Measuring scenes, colour and camera motion", 0.28, 1),
+        ("Planning colour and stabilization", 1, 1),
+    ]
+
+    /// The step under way: the one the engine names, else the one its progress falls in.
+    private var current: Int {
+        if let i = Self.steps.firstIndex(where: { $0.title == what }) { return i }
+        return Self.steps.lastIndex { fraction >= $0.from } ?? 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Self.steps.indices, id: \.self) { i in
+                let step = Self.steps[i]
+                HStack(alignment: .top, spacing: 10) {
+                    Group {
+                        if i < current {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else if i == current {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "circle").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .font(.system(size: 16))
+                    .frame(width: 18, height: 18)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(step.title).foregroundStyle(i <= current ? .primary : .secondary)
+                        if i == current, step.to > step.from {
+                            let f = min(max((fraction - step.from) / (step.to - step.from), 0), 1)
+                            HStack(spacing: 8) {
+                                ProgressView(value: f)
+                                Text("\(Int(f * 100))%").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .animation(.default, value: current)
+    }
+}
+
 struct EmptyState: View {
     let model: FilmModel
     @Binding var importing: Bool
@@ -161,8 +214,7 @@ struct EmptyState: View {
         VStack(spacing: 14) {
             if let p = model.preparing {
                 Text("Analysing the scan").font(.title2)
-                ProgressView(value: p.fraction).frame(width: 320)
-                Text(p.what).foregroundStyle(.secondary)
+                AnalysisSteps(fraction: p.fraction, what: p.what).frame(width: 360)
                 Text("About a minute; this is only done once per scan.").font(.caption).foregroundStyle(.tertiary)
                 Button("Cancel") { model.cancelPrepare() }
             } else if model.loading {
