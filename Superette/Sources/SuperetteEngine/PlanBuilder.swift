@@ -104,6 +104,10 @@ public struct FilmAnalysis: Sendable {
 public struct PlanSettings: Sendable {
     public var fps = 18.0
     public var minScene = 10, cutRatio = 3.0, cutMin = 6.0
+    /// Below this difference between the pictures either side of a cut, it is the same shot (the camera
+    /// stopped and started again on it): no cut. Measured on brightness-normalised Lab thumbnails; ordinary
+    /// movement within a scene is ~2–9, a new shot ~15–30.
+    public var sameShot = 12.0
     public var color = ColorParams()
     public var deshake = 30.0  // smoothing width in frames; 0 = off
     public var maxZoom = 1.03
@@ -170,6 +174,74 @@ public enum PlanBuilder {
         return out
     }
 
+    /// Version of the scene rules below; plans made with older ones are made again.
+    public static let rules = 2
+
+    /// Fewer, truer scenes: slivers of a few frames (around an overexposed restart) join the neighbouring
+    /// scene, and cuts between two pictures of the same shot go. Cuts the recipe added and the edges of
+    /// left-out film stay.
+    static func tidyCuts(_ cuts: [Int], _ an: FilmAnalysis, removed: [[Int]], fixed: Set<Int>, minScene: Int, sameShot: Double) -> [Int] {
+        let n = an.frames
+        var starts = cuts
+        func end(_ i: Int) -> Int { i + 1 < starts.count ? starts[i + 1] : n }
+        func leftOut(_ i: Int) -> Bool { removed.contains { $0[0] <= starts[i] && $0[1] >= end(i) - 1 } }
+
+        var i = 0
+        while i < starts.count {
+            if end(i) - starts[i] < minScene, !leftOut(i) {
+                if i > 0, !leftOut(i - 1), !fixed.contains(starts[i]) {
+                    starts.remove(at: i)
+                    continue
+                }
+                if i + 1 < starts.count, !leftOut(i + 1), !fixed.contains(starts[i + 1]) {
+                    starts.remove(at: i + 1)
+                    continue
+                }
+            }
+            i += 1
+        }
+
+        let w = an.header.thumbSize[0], h = an.header.thumbSize[1], size = w * h * 3
+        guard an.thumbs.count >= n * size else { return starts }
+        var labs: [Int: [Float]] = [:]
+        func lab(_ f: Int) -> [Float] {
+            if let l = labs[f] { return l }
+            let l = blurredLab(an.thumbs[f * size ..< (f + 1) * size], width: w, height: h)
+            labs[f] = l
+            return l
+        }
+        // the picture of frames a..<a+4: per-pixel median, brightness normalised (exposure jumps at a restart)
+        func picture(_ a: Int) -> [Float] {
+            let ls = (a ..< a + 4).map(lab)
+            var out = [Float](repeating: 0, count: w * h * 3)
+            for p in out.indices {
+                var v = ls.map { $0[p] }
+                v.sort()
+                out[p] = (v[1] + v[2]) / 2
+            }
+            let L = stride(from: 0, to: out.count, by: 3).map { out[$0] }
+            let mean = L.reduce(0, +) / Float(L.count)
+            let sd = (L.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(L.count)).squareRoot()
+            for p in stride(from: 0, to: out.count, by: 3) { out[p] = (out[p] - mean) / (sd + 5) * 40 }
+            return out
+        }
+        var j = 1
+        while j < starts.count {
+            let c = starts[j]
+            if !fixed.contains(c), !leftOut(j - 1), !leftOut(j), c - starts[j - 1] >= 6, end(j) - c >= 6 {
+                let a = picture(c - 6), b = picture(c + 2)
+                var d: Float = 0
+                for p in a.indices { d += abs(a[p] - b[p]) }
+                if Double(d) / Double(a.count) < sameShot {
+                    starts.remove(at: j)
+                    continue
+                }
+            }
+            j += 1
+        }
+        return starts
+    }
+
     /// The plan for a scanned film, with the recipe's cuts, removals, colour
     /// (for the deflicker gains) and stability applied.
     public static func build(_ an: FilmAnalysis, scan: URL, recipe rec: Recipe, settings s0: PlanSettings = PlanSettings()) -> FilmPlan {
@@ -200,7 +272,7 @@ public enum PlanBuilder {
             cuts.insert(r[0])
             if r[1] + 1 < n { cuts.insert(r[1] + 1) }
         }
-        let starts = cuts.sorted()
+        let starts = tidyCuts(cuts.sorted(), an, removed: removed, fixed: Set(rec.cuts?.add ?? []), minScene: s.minScene, sameShot: s.sameShot)
         let ends = Array(starts.dropFirst()) + [n]
         func sceneIndex(_ f: Int) -> Int { (starts.lastIndex { $0 <= f }) ?? 0 }
 
@@ -307,7 +379,7 @@ public enum PlanBuilder {
         return FilmPlan(format: "superette-plan", version: 1, source: scan.path, scanSize: an.header.scanSize,
                         sourceFrames: an.header.sourceFrames, fps: s.fps, frames: n, pictureSize: [w, h], trim: trim,
                         outputSize: [w - trim.left - trim.right, h - trim.top - trim.bottom], saturation: s.color.saturation,
-                        matrices: matrices, origins: origins, gains: gains, scenes: scenes, blankRuns: blank)
+                        matrices: matrices, origins: origins, gains: gains, scenes: scenes, blankRuns: blank, rules: rules)
     }
 
     struct Metrics {

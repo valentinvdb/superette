@@ -46,9 +46,11 @@ public struct FilmPlan: Codable, Sendable {
     public var scenes: [Scene]
     /// Automatically detected blank film (taped joins, leader): inclusive [first, last] runs.
     public var blankRuns: [[Int]]?
+    /// The scene rules the plan was made with (`PlanBuilder.rules`); older plans are made again.
+    public var rules: Int?
 
     enum CodingKeys: String, CodingKey {
-        case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes
+        case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes, rules
         case scanSize = "scan_size"
         case sourceFrames = "source_frames"
         case pictureSize = "picture_size"

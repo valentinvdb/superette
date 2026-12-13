@@ -117,7 +117,12 @@ func lab8(_ b: UInt8, _ g: UInt8, _ r: UInt8) -> (Float, Float, Float) {
 /// `scenes.thumbnail`: 64 px wide, 3x3 Gaussian, Lab, for frame differences.
 public func diffThumb(_ s: SmallImage) -> [Float] {
     let t = analysisThumb(s)
-    let w = t.width, h = t.height
+    return blurredLab(t.bgr, width: t.width, height: t.height)
+}
+
+/// A BGR thumbnail, 3x3 Gaussian, as Lab (8-bit scale).
+public func blurredLab<C: RandomAccessCollection>(_ bgr: C, width w: Int, height h: Int) -> [Float] where C.Element == UInt8, C.Index == Int {
+    let t = (bgr: bgr, base: bgr.startIndex)
     let k: [Float] = [0.25, 0.5, 0.25]
     var blurred = [UInt8](repeating: 0, count: w * h * 3)
     for y in 0 ..< h {
@@ -126,7 +131,7 @@ public func diffThumb(_ s: SmallImage) -> [Float] {
                 var v: Float = 0
                 for dy in -1 ... 1 {
                     for dx in -1 ... 1 {
-                        v += k[dy + 1] * k[dx + 1] * Float(t.bgr[(reflect101(y + dy, h) * w + reflect101(x + dx, w)) * 3 + c])
+                        v += k[dy + 1] * k[dx + 1] * Float(t.bgr[t.base + (reflect101(y + dy, h) * w + reflect101(x + dx, w)) * 3 + c])
                     }
                 }
                 blurred[(y * w + x) * 3 + c] = u8(v)

@@ -152,7 +152,8 @@ final class Library {
 
     nonisolated static func state(of files: ScanFiles) -> Item {
         var it = Item(files: files)
-        guard files.isAnalysed, let plan = try? FilmPlan.load(files.plan) else { return it }
+        // a plan made with older scene rules waits to be made again (quick: the analysis is kept)
+        guard files.isAnalysed, let plan = try? FilmPlan.load(files.plan), plan.rules == PlanBuilder.rules else { return it }
         let recipe = (try? Recipe.load(files.recipe)) ?? Recipe()
         it.outline = FilmOutline(name: files.name, plan: files.plan, plan: plan, recipe: recipe)
         it.progress = .ready

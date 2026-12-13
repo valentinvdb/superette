@@ -46,7 +46,7 @@ struct SidebarTable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
+        let table = SidebarTableView()
         let column = NSTableColumn(identifier: .init("main"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -65,8 +65,8 @@ struct SidebarTable: NSViewRepresentable {
         m.delegate = context.coordinator
         table.menu = m
         context.coordinator.table = table
-        table.target = context.coordinator
-        table.doubleAction = #selector(Coordinator.doubleClicked)
+        table.isFilm = { [weak c = context.coordinator] row in c?.isFilm(row) ?? false }
+        table.filmDoubleClicked = { [weak c = context.coordinator] row in c?.rename(row) }
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -160,9 +160,14 @@ struct SidebarTable: NSViewRepresentable {
             parent.setSelected(sel, shown)
         }
 
+        func isFilm(_ row: Int) -> Bool {
+            guard rows.indices.contains(row), case .film = rows[row] else { return false }
+            return true
+        }
+
         /// Double-click on a film: rename it.
-        @objc func doubleClicked() {
-            guard let table, rows.indices.contains(table.clickedRow), case .film(let name) = rows[table.clickedRow] else { return }
+        func rename(_ row: Int) {
+            guard rows.indices.contains(row), case .film(let name) = rows[row] else { return }
             parent.rename(name)
         }
 
@@ -253,6 +258,31 @@ struct SidebarTable: NSViewRepresentable {
                 return it
             }
         }
+    }
+}
+
+/// The table, with film lines that only take clicks: a drag that starts on a
+/// film does nothing (films don't move, and it shouldn't select a run of rows).
+final class SidebarTableView: NSTableView {
+    var isFilm: (Int) -> Bool = { _ in false }
+    var filmDoubleClicked: (Int) -> Void = { _ in }
+
+    override func mouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        let row = row(at: p)
+        // ⌘/⇧-clicks, and the drawer's triangle, work as usual
+        if row < 0 || !isFilm(row) || !e.modifierFlags.intersection([.command, .shift]).isEmpty
+            || superview.flatMap({ hitTest(convert(p, to: $0)) }) is NSButton {
+            return super.mouseDown(with: e)
+        }
+        window?.makeFirstResponder(self)
+        if e.clickCount >= 2 {
+            filmDoubleClicked(row)
+        } else if selectedRowIndexes != [row] {
+            selectRowIndexes([row], byExtendingSelection: false)
+        }
+        // swallow the rest of the gesture
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]), next.type != .leftMouseUp {}
     }
 }
 

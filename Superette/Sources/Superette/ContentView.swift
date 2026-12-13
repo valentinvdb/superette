@@ -143,16 +143,28 @@ struct Transport: View {
     @Bindable var model: FilmModel
 
     var body: some View {
+        VStack(spacing: 6) {
+            // the film's position, across the whole width
+            Slider(value: Binding(get: { Double(model.frame) }, set: { model.stop(); model.frame = Int($0) }),
+                   in: 0 ... Double(max(model.frames - 1, 1)))
+                .controlSize(.small)
+            controls
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    var controls: some View {
         HStack(spacing: 12) {
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").frame(width: 16)
             }
             .buttonStyle(.borderless)
             .help("Play / pause (Space)")
-            Slider(value: Binding(get: { Double(model.frame) }, set: { model.stop(); model.frame = Int($0) }),
-                   in: 0 ... Double(max(model.frames - 1, 1)))
             Text("\(timecode(model.frame, fps: model.fps))  ·  frame \(model.frame)")
-                .monospacedDigit().foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
+                .monospacedDigit().foregroundStyle(.secondary)
+            Spacer()
             Toggle("Loop scene", isOn: $model.loopScene).toggleStyle(.button).help("Loop the scene (L)")
             Picker("View", selection: $model.mode) {
                 Text("Restored").tag(ViewMode.restored)
@@ -165,9 +177,6 @@ struct Transport: View {
             .help("Before (B): colour corrections off. Scan (⇧B): the untouched scan.")
             Toggle("100%", isOn: $model.zoom100).toggleStyle(.button).help("Pixel zoom (Z)")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar)
     }
 }
 
