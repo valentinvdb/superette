@@ -251,10 +251,16 @@ struct SidebarTable: NSViewRepresentable {
             field.cell?.isScrollable = true
             field.cell?.wraps = false
             field.lineBreakMode = .byClipping
-            field.frame = NSRect(x: x, y: mid - height / 2, width: max(80, rowRect.maxX - 6 - x), height: height)
+            let frame = NSRect(x: x, y: mid - height / 2, width: max(80, rowRect.maxX - 6 - x), height: height)
             field.delegate = self
-            table.addSubview(field)
+            field.wantsLayer = true
+            field.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            // in the row's own view, above its content (a redrawn row can't cover it)
+            let container: NSView = (cell as? FilmCell) ?? cell
+            field.frame = container.convert(frame, from: table)
+            container.addSubview(field)
             editor = field
+            parent.model.editingName = rows[row].selection  // the row hides its name meanwhile
             editingRow = rows[row]
             table.window?.makeFirstResponder(field)
             field.currentEditor()?.selectAll(nil)
@@ -263,6 +269,7 @@ struct SidebarTable: NSViewRepresentable {
         func finishEditing(commit: Bool) {
             guard let field = editor, let row = editingRow else { return }
             editor = nil
+            parent.model.editingName = nil
             editingRow = nil
             let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if let table, table.window?.firstResponder === field.currentEditor() { table.window?.makeFirstResponder(table) }
@@ -456,7 +463,12 @@ final class PassThroughHostingView: NSHostingView<AnyView> {
         titleBox = box
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // only a name being typed in (renaming in place) takes clicks
+        let p = superview.map { convert(point, from: $0) } ?? point
+        for case let field as NSTextField in subviews { if let v = field.hitTest(p) { return v } }
+        return nil
+    }
 
     required init(rootView: AnyView) {
         super.init(rootView: rootView)
@@ -516,7 +528,8 @@ struct FilmHeader: View {
             let flagged = seq.filter { s in o.films[s.film].map { f in f.index(of: s.start).map(f.flagged.contains) ?? false } ?? false }.count
             FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: seq.count,
                     flagged: flagged, paused: library.paused, picture: library.thumbnails[name] ?? seq.first.flatMap(model.thumbnail),
-                    reviewed: it.outline == nil || seq.isEmpty ? nil : model.isReviewed(name))
+                    reviewed: it.outline == nil || seq.isEmpty ? nil : model.isReviewed(name),
+                    editing: model.editingName == .film(name))
         }
     }
 }

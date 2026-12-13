@@ -210,6 +210,7 @@ struct SceneRow: View {
                 let name = model.sceneName(scene)
                 Text(name.isEmpty ? "Scene \(number)" : name).lineLimit(1).strikethrough(info.removed)
                     .foregroundStyle(info.removed ? .secondary : .primary)
+                    .opacity(model.editingName == .scene(scene) ? 0 : 1)
                     .sidebarTitle()
                 let notes = [name.isEmpty ? nil : "Scene \(number)",
                              scene.film != home ? "from \(scene.film)" : nil,
@@ -253,6 +254,8 @@ struct FilmRow: View {
     let picture: NSImage?
     /// Marked as looked through; nil before the film is analysed (nothing to review yet).
     var reviewed: Bool? = nil
+    /// Its name is being typed in (the text field covers it).
+    var editing = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -287,7 +290,7 @@ struct FilmRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title.isEmpty ? item.name : title).lineLimit(2).sidebarTitle()
+                    Text(title.isEmpty ? item.name : title).lineLimit(2).opacity(editing ? 0 : 1).sidebarTitle()
                     if item.files.isCollection {
                         Text("Made of scenes from the scans").font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                     } else if !title.isEmpty {

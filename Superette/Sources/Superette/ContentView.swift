@@ -72,14 +72,63 @@ func exportPanel(_ model: FilmModel) {
     panel.nameFieldStringValue = url.lastPathComponent
     panel.directoryURL = url.deletingLastPathComponent()
     panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
-    let accessory = NSHostingView(rootView: ExportOptions(model: model) {
+    // AppKit pop-ups: SwiftUI's menus don't open in a save panel's accessory
+    let options = ExportPanelOptions(model: model) {
         // keep the file name in step with the format and rate
         guard let u = model.defaultExportURL() else { return }
         panel.nameFieldStringValue = u.lastPathComponent
-    })
-    accessory.frame.size = accessory.fittingSize
-    panel.accessoryView = accessory
+    }
+    panel.accessoryView = options.view
     if panel.runModal() == .OK, let dest = panel.url { model.export(to: dest) }
+    withExtendedLifetime(options) {}
+}
+
+/// Format and frame rate in the export panel.
+@MainActor
+final class ExportPanelOptions: NSObject {
+    let view: NSView
+    private let model: FilmModel
+    private let changed: () -> Void
+    private let format = NSPopUpButton()
+    private let rate = NSPopUpButton()
+    private static let rates: [Double?] = [nil, 24, 25, 30]
+
+    init(model: FilmModel, changed: @escaping () -> Void) {
+        self.model = model
+        self.changed = changed
+        for p in ExportPreset.allCases { format.addItem(withTitle: p.title) }
+        format.selectItem(at: ExportPreset.allCases.firstIndex(of: model.exportPreset) ?? 0)
+        for r in Self.rates { rate.addItem(withTitle: r.map { "\(Int($0)) fps (frames repeated)" } ?? "Film speed (one frame per film frame)") }
+        rate.selectItem(at: Self.rates.firstIndex(of: model.exportRate) ?? 0)
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "Format:"), format],
+                                      [NSTextField(labelWithString: "Frame rate:"), rate]])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let box = NSView()
+        box.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -20),
+            grid.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+            grid.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12),
+        ])
+        box.frame.size = box.fittingSize
+        view = box
+        super.init()
+        for b in [format, rate] {
+            b.target = self
+            b.action = #selector(picked)
+        }
+    }
+
+    @objc private func picked() {
+        model.exportPreset = ExportPreset.allCases[max(format.indexOfSelectedItem, 0)]
+        model.exportRate = Self.rates[max(rate.indexOfSelectedItem, 0)]
+        changed()
+    }
 }
 
 /// Format and frame rate for exports (single film and the library's batch).

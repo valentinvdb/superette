@@ -434,6 +434,9 @@ final class FilmModel {
     /// A film the list should start renaming (a new one); the list clears it.
     var renameRequest: String?
 
+    /// The row whose name is being typed in the list (it hides its own meanwhile).
+    var editingName: SidebarSelection?
+
     /// Makes a new film titled `title` and moves `scenes` into it, in this order.
     /// Its file goes next to the first scene's scan's files.
     @discardableResult
