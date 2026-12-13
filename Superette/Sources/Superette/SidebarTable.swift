@@ -41,8 +41,6 @@ struct SidebarTable: NSViewRepresentable {
     var toggle: (String) -> Void
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
     var drop: ([SceneID], String, SceneID?) -> Bool
-    var rename: (String) -> Void = { _ in }
-    var renameScene: (SceneID) -> Void = { _ in }
     var leaveOut: ([SceneID]) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -70,7 +68,8 @@ struct SidebarTable: NSViewRepresentable {
         table.target = context.coordinator
         table.doubleAction = #selector(Coordinator.doubleClicked)
         table.isFilm = { [weak c = context.coordinator] row in c?.isFilm(row) ?? false }
-        table.filmDoubleClicked = { [weak c = context.coordinator] row in c?.rename(row) }
+        table.filmDoubleClicked = { [weak c = context.coordinator] row in c?.beginEditing(row) }
+        table.returnPressed = { [weak c = context.coordinator] in c?.editSelection() }
         table.deletePressed = { [weak c = context.coordinator] in c?.leaveOutSelection() }
 
         let scroll = NSScrollView()
@@ -87,7 +86,7 @@ struct SidebarTable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
         var parent: SidebarTable!
         weak var table: NSTableView?
         private var rows: [SidebarRow] = []
@@ -98,7 +97,8 @@ struct SidebarTable: NSViewRepresentable {
         func update() {
             guard let table else { return }
             // while a drag is going on, the rows stay as they are (it relies on them)
-            if !dragging, rows != parent.rows {
+            // nor while a name is being typed (the reload would take its row away)
+            if !dragging, editor == nil, rows != parent.rows {
                 rows = parent.rows
                 table.reloadData()
             } else if parent.expanded != shownExpanded {
@@ -136,12 +136,12 @@ struct SidebarTable: NSViewRepresentable {
             switch rows[row] {
             case .film(let name):
                 let cell = FilmCell()
-                cell.configure(view: AnyView(FilmHeader(model: parent.model, name: name)),
+                cell.configure(view: FilmHeader(model: parent.model, name: name),
                                expanded: parent.expanded.contains(name)) { [weak self] in self?.parent.toggle(name) }
                 return cell
             case .scene(let s, let home, let n):
-                return PassThroughHostingView(rootView: AnyView(
-                    SceneRow(model: parent.model, scene: s, number: n, home: home).padding(.leading, 22).padding(.trailing, 6)))
+                return PassThroughHostingView(row: SceneRow(model: parent.model, scene: s, number: n, home: home)
+                    .padding(.leading, 22).padding(.trailing, 6))
             }
         }
 
@@ -170,13 +170,12 @@ struct SidebarTable: NSViewRepresentable {
             return true
         }
 
-        /// Double-click on a scene: name it.
+        /// Double-click on a scene: name it, in place.
         @objc func doubleClicked() {
-            guard let table, rows.indices.contains(table.clickedRow), case .scene(let s, _, _) = rows[table.clickedRow] else { return }
-            parent.renameScene(s)
+            guard let table, rows.indices.contains(table.clickedRow), case .scene = rows[table.clickedRow] else { return }
+            beginEditing(table.clickedRow)
         }
 
-        /// Double-click on a film: rename it.
         func leaveOutSelection() {
             guard let table else { return }
             let scenes = table.selectedRowIndexes.compactMap { i -> SceneID? in
@@ -186,9 +185,100 @@ struct SidebarTable: NSViewRepresentable {
             parent.leaveOut(scenes)
         }
 
-        func rename(_ row: Int) {
-            guard rows.indices.contains(row), case .film(let name) = rows[row] else { return }
-            parent.rename(name)
+        // MARK: renaming in place
+
+        private var editor: NSTextField?
+        private var editingRow: SidebarRow?
+
+        /// Return on one selected row: rename it (as in the Finder).
+        func editSelection() {
+            guard let table, table.selectedRowIndexes.count == 1, let i = table.selectedRowIndexes.first else { return }
+            beginEditing(i)
+        }
+
+        /// The name shown on a row, and what it shows when the name is empty.
+        private func names(_ row: SidebarRow) -> (name: String, fallback: String) {
+            let m = parent.model
+            switch row {
+            case .film(let name): return (m.title(of: name), name)
+            case .scene(let s, _, _): return (m.sceneName(s), "Scene \(m.sceneNumber(s))")
+            }
+        }
+
+        /// Films get a name once analysed (it goes into their recipe).
+        private func canRename(_ row: SidebarRow) -> Bool {
+            if case .film(let name) = row { return parent.model.library.item(named: name)?.outline != nil }
+            return true
+        }
+
+        /// A text field over the row's name, as in the Finder: Return or clicking
+        /// elsewhere keeps the new name, Escape leaves it as it was.
+        func beginEditing(_ row: Int) {
+            finishEditing(commit: true)
+            guard let table, rows.indices.contains(row), canRename(rows[row]),
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
+            guard let host = (cell as? PassThroughHostingView) ?? (cell as? FilmCell)?.host,
+                  let title = host.titleBox?.frame, title.width > 0 else { return }
+            table.scrollRowToVisible(row)
+            // SwiftUI measures from the top
+            let top = host.isFlipped ? title : NSRect(x: title.minX, y: host.bounds.height - title.maxY, width: title.width, height: title.height)
+            let line = host.convert(top, to: table)
+            let rowRect = table.rect(ofRow: row)
+            let height: CGFloat = 22
+            let x = line.minX - 3
+            let mid = min(line.midY, line.minY + 8)  // a film's name can take two lines: the first one
+            let (name, fallback) = names(rows[row])
+            let field = NSTextField(string: name.isEmpty ? fallback : name)
+            field.placeholderString = fallback
+            field.font = .systemFont(ofSize: NSFont.systemFontSize)
+            field.isBordered = true
+            field.isBezeled = true
+            field.bezelStyle = .squareBezel
+            field.drawsBackground = true
+            field.backgroundColor = .textBackgroundColor
+            field.usesSingleLineMode = true
+            field.cell?.isScrollable = true
+            field.cell?.wraps = false
+            field.lineBreakMode = .byClipping
+            field.frame = NSRect(x: x, y: mid - height / 2, width: max(80, rowRect.maxX - 6 - x), height: height)
+            field.delegate = self
+            table.addSubview(field)
+            editor = field
+            editingRow = rows[row]
+            table.window?.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+        }
+
+        func finishEditing(commit: Bool) {
+            guard let field = editor, let row = editingRow else { return }
+            editor = nil
+            editingRow = nil
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let table, table.window?.firstResponder === field.currentEditor() { table.window?.makeFirstResponder(table) }
+            field.removeFromSuperview()
+            DispatchQueue.main.async { [weak self] in self?.update() }  // a reload held back while typing
+            guard commit else { return }
+            let (name, fallback) = names(row)
+            let new = text == fallback ? "" : text  // the name it shows anyway: no name of its own
+            guard new != name else { return }
+            switch row {
+            case .film(let film): parent.model.rename(film, to: new)
+            case .scene(let s, _, _): parent.model.renameScene(s, to: new)
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard (obj.object as? NSTextField) === editor else { return }
+            finishEditing(commit: true)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            guard control === editor else { return false }
+            if sel == #selector(NSResponder.cancelOperation(_:)) {
+                finishEditing(commit: false)
+                return true
+            }
+            return false
         }
 
         // MARK: drag and drop
@@ -259,6 +349,11 @@ struct SidebarTable: NSViewRepresentable {
             let sel = table.selectedRowIndexes.contains(table.clickedRow)
                 ? Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].selection : nil })
                 : [row.selection]
+            if sel.count == 1, canRename(row) {
+                let i = table.clickedRow
+                let title = if case .film = row { "Rename…" } else { "Rename Scene…" }
+                menu.addItem(ClosureMenuItem(title: title) { [weak self] in self?.beginEditing(i) })
+            }
             for e in parent.menu(row, sel) { menu.addItem(Self.item(e)) }
         }
 
@@ -287,10 +382,13 @@ final class SidebarTableView: NSTableView {
     var isFilm: (Int) -> Bool = { _ in false }
     var filmDoubleClicked: (Int) -> Void = { _ in }
     var deletePressed: () -> Void = {}
+    var returnPressed: () -> Void = {}
 
     override func keyDown(with e: NSEvent) {
         // ⌫ leaves the selected scenes out (or brings them back)
-        if e.keyCode == 51 || e.keyCode == 117, e.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+        if e.keyCode == 36 || e.keyCode == 76, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            returnPressed()
+        } else if e.keyCode == 51 || e.keyCode == 117, e.modifierFlags.intersection([.command, .option, .control]).isEmpty {
             deletePressed()
         } else {
             super.keyDown(with: e)
@@ -334,6 +432,19 @@ final class ClosureMenuItem: NSMenuItem {
 /// SwiftUI content that leaves every click and drag to the table (selection,
 /// dragging, menus work as in any AppKit list).
 final class PassThroughHostingView: NSHostingView<AnyView> {
+    /// Where the row's name is (for renaming in place).
+    private(set) var titleBox: TitleBox?
+
+    /// A row: filling the cell, reporting where its name (marked `sidebarTitle()`) is.
+    convenience init<V: View>(row: V) {
+        let box = TitleBox()
+        self.init(rootView: AnyView(row
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .coordinateSpace(name: TitleBox.space)
+            .onPreferenceChange(TitleFrameKey.self) { box.frame = $0 }))
+        titleBox = box
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     required init(rootView: AnyView) {
@@ -347,14 +458,14 @@ final class PassThroughHostingView: NSHostingView<AnyView> {
 /// A film's line: the drawer's disclosure triangle (a real button) and the film.
 final class FilmCell: NSView {
     private let button = NSButton()
-    private var host: PassThroughHostingView?
+    private(set) var host: PassThroughHostingView?
     private var onToggle: () -> Void = {}
 
     var expanded = false {
         didSet { button.state = expanded ? .on : .off }
     }
 
-    func configure(view: AnyView, expanded: Bool, toggle: @escaping () -> Void) {
+    func configure<V: View>(view: V, expanded: Bool, toggle: @escaping () -> Void) {
         onToggle = toggle
         button.bezelStyle = .disclosure
         button.setButtonType(.pushOnPushOff)
@@ -362,7 +473,7 @@ final class FilmCell: NSView {
         button.target = self
         button.action = #selector(clicked)
         button.translatesAutoresizingMaskIntoConstraints = false
-        let h = PassThroughHostingView(rootView: view)
+        let h = PassThroughHostingView(row: view)
         h.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
         addSubview(h)
@@ -392,5 +503,28 @@ struct FilmHeader: View {
             FilmRow(item: it, title: model.title(of: name), status: library.status(it), scenes: model.organiser().sequence(of: name).count,
                     flagged: library.flagged(it), paused: library.paused, picture: library.thumbnails[name])
         }
+    }
+}
+
+/// Where a row's name is, in the row (SwiftUI reports it; the table puts its text field there).
+final class TitleBox: @unchecked Sendable {
+    static let space = "sidebar-row"
+    var frame: CGRect = .zero
+}
+
+struct TitleFrameKey: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let n = nextValue()
+        if n != .zero { value = n }
+    }
+}
+
+extension View {
+    /// Marks the row's name: renaming in place puts its text field here.
+    func sidebarTitle() -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: TitleFrameKey.self, value: g.frame(in: .named(TitleBox.space)))
+        })
     }
 }

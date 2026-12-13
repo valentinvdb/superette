@@ -73,36 +73,6 @@ struct FilmsList: View {
         return true
     }
 
-    /// Asks for the scene's name.
-    func renameScene(_ s: SceneID) {
-        let alert = NSAlert()
-        alert.messageText = "Rename Scene"
-        alert.informativeText = "Scene \(model.sceneNumber(s)) of \(s.film). Leave it empty to remove the name."
-        let field = NSTextField(string: model.sceneName(s))
-        field.placeholderString = "Scene \(model.sceneNumber(s))"
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        if alert.runModal() == .alertFirstButtonReturn { model.renameScene(s, to: field.stringValue) }
-    }
-
-    /// Asks for the film's new name.
-    func renameFilm(_ name: String) {
-        let alert = NSAlert()
-        alert.messageText = "Rename Film"
-        alert.informativeText = "The name is shown here, written into the exported file and used for its file name. Leave it empty to go back to the scan's name (\(name))."
-        let field = NSTextField(string: model.title(of: name))
-        field.placeholderString = name
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        if alert.runModal() == .alertFirstButtonReturn { model.rename(name, to: field.stringValue) }
-    }
-
     /// Right-click menu of a row (`selection`: what it acts on).
     func menu(for row: SidebarRow, selection: Set<SidebarSelection>) -> [MenuEntry] {
         let others = { (film: String) in library.items.filter { $0.outline != nil && $0.name != film } }
@@ -113,9 +83,6 @@ struct FilmsList: View {
             var scenes = library.shown.flatMap { o.sequence(of: $0.name) }.filter { selection.contains(.scene($0)) }
             if scenes.isEmpty { scenes = [s] }
             var m: [MenuEntry] = []
-            if scenes.count == 1 {
-                m.append(.action("Rename Scene…") { renameScene(s) })
-            }
             let allOut = scenes.allSatisfy(model.isLeftOut)
             let what = scenes.count > 1 ? "\(scenes.count) Scenes" : "Scene"
             m.append(.action(allOut ? "Bring Back \(what)" : "Leave Out \(what)") { model.setLeftOut(!allOut, scenes: scenes) })
@@ -137,7 +104,6 @@ struct FilmsList: View {
         case .film(let name):
             guard let it = library.item(named: name) else { return [] }
             var m: [MenuEntry] = [
-                .action("Rename…", enabled: it.outline != nil) { renameFilm(name) },
                 .action("Show Scan in Finder") { NSWorkspace.shared.activateFileViewerSelecting([it.files.scan]) },
             ]
             if library.status(it) == .exported || library.status(it) == .changed {
@@ -183,8 +149,6 @@ struct FilmsList: View {
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
                              menu: { row, sel in menu(for: row, selection: sel) },
                              drop: { scenes, film, before in drop(scenes, into: film, before: before) },
-                             rename: { renameFilm($0) },
-                             renameScene: { renameScene($0) },
                              leaveOut: { model.toggleLeftOut($0) })
                 .onChange(of: model.currentScene, initial: true) {
                     // show the scene on screen in its film's drawer, selected
@@ -220,6 +184,7 @@ struct SceneRow: View {
                 let name = model.sceneName(scene)
                 Text(name.isEmpty ? "Scene \(number)" : name).lineLimit(1).strikethrough(info.removed)
                     .foregroundStyle(info.removed ? .secondary : .primary)
+                    .sidebarTitle()
                 let notes = [name.isEmpty ? nil : "Scene \(number)",
                              scene.film != home ? "from \(scene.film)" : nil,
                              info.removed ? (model.isBlank(scene) ? "blank film, left out" : "left out") : nil].compactMap { $0 }
@@ -280,7 +245,7 @@ struct FilmRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title.isEmpty ? item.name : title).lineLimit(2)
+                    Text(title.isEmpty ? item.name : title).lineLimit(2).sidebarTitle()
                     if !title.isEmpty { Text(item.name).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
                 }
                 Spacer(minLength: 4)
