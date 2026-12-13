@@ -126,6 +126,80 @@ final class Library {
         root = url
         UserDefaults.standard.set(url.path, forKey: Self.rootKey)
         rescan()
+        watch(url)
+    }
+
+    // MARK: watching the folder
+
+    @ObservationIgnored private var watcher: FSEventStreamRef?
+    @ObservationIgnored private var recheck: DispatchWorkItem?
+
+    /// Scans added to or removed from the folder (Finder, another app) show up by themselves.
+    private func watch(_ url: URL) {
+        if let w = watcher {
+            FSEventStreamStop(w)
+            FSEventStreamInvalidate(w)
+            FSEventStreamRelease(w)
+            watcher = nil
+        }
+        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let library = Unmanaged<Library>.fromOpaque(info).takeUnretainedValue()
+            MainActor.assumeIsolated { library.lookForChanges() }  // the stream runs on the main queue
+        }
+        guard let stream = FSEventStreamCreate(nil, callback, &ctx, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                                               1.0, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer)) else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        watcher = stream
+    }
+
+    /// Looks again when the scans in the folder are not the ones listed (cheap: only names
+    /// and dates are read); a file still being copied is looked at again a little later.
+    func lookForChanges() {
+        guard root != nil else { return }
+        let (ready, busy) = findScans()
+        scheduleRecheck(busy)
+        let scans = items.filter { !$0.files.isCollection }
+        let listed = Set(scans.map { $0.files.scan.standardizedFileURL.path })
+        // the same film twice is listed once: compare by film name as well as by file
+        let foundNames = Set(ready.map { ScanFiles(scan: $0, folder: ScanFiles.defaultFolder(for: $0)).name })
+        if foundNames != Set(scans.map(\.name)) || !listed.isSubset(of: Set(ready.map { $0.standardizedFileURL.path })) { rescan() }
+    }
+
+    /// While a scan is being copied: look again in a few seconds.
+    private func scheduleRecheck(_ busy: Bool) {
+        recheck?.cancel()
+        recheck = nil
+        guard busy else { return }
+        let w = DispatchWorkItem { [weak self] in self?.lookForChanges() }
+        recheck = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+    }
+
+    /// The scans in the folder, without files still being written (a copy in progress):
+    /// those have changed in the last few seconds, or carry the Finder's "being copied" date.
+    private func findScans() -> (ready: [URL], busy: Bool) {
+        guard let root else { return ([], false) }
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .creationDateKey, .fileSizeKey]
+        var scans: [URL] = [], busy = false
+        let now = Date(), copying = Date(timeIntervalSince1970: 631_152_000)  // before 1990: the Finder's mark
+        if let e = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+            for case let url as URL in e where FilmModel.videoExtensions.contains(url.pathExtension.lowercased()) {
+                // films the app writes itself are not scans
+                if url.lastPathComponent.contains(".partial.") { continue }
+                let v = try? url.resourceValues(forKeys: Set(keys))
+                if (v?.fileSize ?? 0) == 0 || (v?.creationDate).map({ $0 < copying }) == true
+                    || (v?.contentModificationDate).map({ now.timeIntervalSince($0) < 5 }) == true {
+                    busy = true
+                    continue
+                }
+                scans.append(url)
+            }
+        }
+        return (scans, busy)
     }
 
     /// Finds the scans and works out each film's state from its files.
@@ -133,14 +207,8 @@ final class Library {
         guard let root else { return }
         skipped = []
         let fm = FileManager.default
-        var scans: [URL] = []
-        if let e = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
-            for case let url as URL in e where FilmModel.videoExtensions.contains(url.pathExtension.lowercased()) {
-                // films the app writes itself are not scans
-                if url.lastPathComponent.contains(".partial.") { continue }
-                scans.append(url)
-            }
-        }
+        let (scans, busy) = findScans()
+        scheduleRecheck(busy)  // look again once the copy is done
         var seen = Set<String>()
         var new: [Item] = []
         for scan in scans.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
