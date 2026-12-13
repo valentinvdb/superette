@@ -98,6 +98,7 @@ final class FilmModel {
                 lastEdit = .distantPast
                 shown = nil
                 thumbnails = [:]
+                staleThumbs = []  // the last film's scene numbers mean nothing here
                 frame = min(frame, f.plan.frames - 1)
                 if let s = pendingStart {
                     pendingStart = nil
@@ -185,6 +186,7 @@ final class FilmModel {
                 refreshLibrary()
                 if scenesChanged {
                     thumbnails = [:]
+                    staleThumbs = []
                     refreshThumbnails(Array(p.scenes.indices), delay: .zero)
                 }
                 redraw()
@@ -729,6 +731,7 @@ final class FilmModel {
             try? await Task.sleep(for: delay)
             while !Task.isCancelled, let k = staleThumbs.min() {
                 staleThumbs.remove(k)
+                guard k < film.plan.scenes.count, film === self.film else { continue }  // scenes changed meanwhile
                 let r = film.plan.range(ofScene: k)
                 let i = (r.lowerBound + r.upperBound - 1) / 2
                 let img = await Task.detached(priority: .utility) { () -> CGImage? in
