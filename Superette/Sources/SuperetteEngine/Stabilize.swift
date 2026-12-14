@@ -1,6 +1,6 @@
 import Foundation
 
-// Port of the camera-path planning in the Python reference (`stabilize.py`):
+// Port of the camera-path planning in the former Python tool (`stabilize.py`):
 // per scene, the steadiest camera path (least acceleration) that never strays
 // further from the real one than the zoom margin can hide. The difference
 // between the two paths is the per-frame correction.

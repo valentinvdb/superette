@@ -1,7 +1,7 @@
 import Foundation
 
 /// Per-scene colour: the automatic curves with the manual overrides applied.
-/// A port of `color.adjust` and `color._s_curve` in the Python reference.
+/// A port of `color.adjust` and `color._s_curve` in the former Python tool.
 public enum SceneColor {
     /// Contrast S-curve through (0,0), (pivot,pivot), (1,1); amount 0...1 blends from identity.
     static func sCurve(_ x: Double, amount: Double, pivot: Double, slope: Double = 7) -> Double {

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 /// The archive: every scan in a folder (and its subfolders). Each film's files
-/// (analysis, plan, recipe, export) live in the `processed` folder the Python
+/// (analysis, plan, recipe, export) live in the `processed` folder the former Python
 /// tool uses. New films are analysed in the background, one at a time; films
 /// not yet exported can be exported in one go.
 @MainActor @Observable
@@ -27,7 +27,7 @@ final class Library {
         var progress: Status = .waiting
         var outline: FilmOutline?
         var record: ExportRecord?
-        /// Exported by the Python tool (no record): whether the recipe is newer than that file.
+        /// Exported by the former Python tool (no record): whether the recipe is newer than that file.
         var olderExportChanged: Bool?
         var id: String { files.scan.path }
         var name: String { files.name }
@@ -70,7 +70,7 @@ final class Library {
         return f.recipe.reviewed != true && status(it) != .empty
     }
 
-    /// The film's last export: its record's file, else one the Python tool wrote.
+    /// The film's last export: its record's file, else one the former Python tool wrote.
     func lastExport(_ it: Item) -> URL? {
         if let rec = it.record, FileManager.default.fileExists(atPath: rec.file) { return URL(fileURLWithPath: rec.file) }
         return it.files.latestOutput()?.0
@@ -252,7 +252,7 @@ final class Library {
         let fm = FileManager.default
         if let rec = ExportRecord.load(forPlan: files.plan), fm.fileExists(atPath: rec.file) {
             it.record = rec
-        } else if let (_, o) = files.latestOutput() {  // exported by the Python tool: compare dates
+        } else if let (_, o) = files.latestOutput() {  // exported by the former Python tool: compare dates
             let r = (try? fm.attributesOfItem(atPath: files.recipe.path))?[.modificationDate] as? Date
             it.olderExportChanged = r.map { $0 > o } == true
         }

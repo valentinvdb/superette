@@ -11,7 +11,7 @@ public struct ScanImage {
 
     @inline(__always) func offset(_ x: Int, _ y: Int) -> Int { (y * width + x) * 4 }
 
-    /// Brightest channel at (x, y), as `frame.max(axis=2)` in the Python reference.
+    /// Brightest channel at (x, y), as `frame.max(axis=2)` in the former Python tool.
     @inline(__always) public func maxChannel(_ x: Int, _ y: Int) -> UInt8 {
         let o = offset(x, y)
         return max(pixels[o], pixels[o + 1], pixels[o + 2])

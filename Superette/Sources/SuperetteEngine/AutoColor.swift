@@ -1,6 +1,6 @@
 import Foundation
 
-// Port of the automatic scene colour in the Python reference (`color.scene_curves`,
+// Port of the automatic scene colour in the former Python tool (`color.scene_curves`,
 // `color.frame_gains`): levels from the scene's histograms, per tone band curves
 // that make the most neutral pixels grey, an exposure nudge, an automatic
 // contrast S-curve and a soft highlight shoulder; then per-frame gains that

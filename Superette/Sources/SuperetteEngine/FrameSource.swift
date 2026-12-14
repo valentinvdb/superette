@@ -2,7 +2,7 @@ import AVFoundation
 import CoreVideo
 
 /// Decodes a scan by frame index. Frames are numbered from 0 in presentation
-/// order, as in the Python reference (OpenCV): normally frame i is shown at
+/// order, as in the former Python tool (OpenCV): normally frame i is shown at
 /// start + i / fps; a file whose timestamps are off that grid (a damaged
 /// conversion) is read by each frame's own time from the file's sample table. Pixels come out as 8-bit 4:2:0 YCbCr, untouched; the
 /// renderer does the YCbCr to RGB conversion itself so it is explicit.

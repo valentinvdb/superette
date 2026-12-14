@@ -1,6 +1,6 @@
 import Foundation
 
-// Port of the Python reference `geometry.py`: find the sprocket hole, track it
+// Port of the former Python tool `geometry.py`: find the sprocket hole, track it
 // on every frame with sub-pixel precision (the anchor that removes film
 // jitter), and find the picture borders from edge profiles averaged over many
 // sprocket-aligned frames, so picture content cancels out.

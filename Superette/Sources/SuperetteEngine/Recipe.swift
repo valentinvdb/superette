@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Manual adjustments for one scene or the whole film. A missing value means
-/// "automatic". Same keys and ranges as the Python `recipe.py`.
+/// "automatic". The light controls and curves follow Photos.
 public struct Overrides: Codable, Sendable, Equatable {
     public var strength: Double?
     public var warmth: Double?
@@ -73,7 +73,7 @@ public struct Overrides: Codable, Sendable, Equatable {
     }
 
     /// Film look plus a scene's own adjustments: values add up, except
-    /// strength, stability and each curve, which the scene replaces (as in Python).
+    /// strength, stability and each curve, which the scene replaces.
     public func merged(with scene: Overrides) -> Overrides {
         var o = self
         if let v = scene.strength { o.strength = v }
@@ -116,7 +116,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
 
 /// `processed/<name>.recipe.json`: the user's decisions for one film. Scenes
 /// are referred to by any frame inside them, so overrides survive small cut
-/// moves. Shared with the Python reference, which renders the same result.
+/// moves.
 public struct Recipe: Codable, Sendable, Equatable {
     public struct Cuts: Codable, Sendable, Equatable {
         public var add: [Int]?
@@ -161,7 +161,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         names = n.isEmpty ? nil : n
     }
 
-    /// Film info kept in `info` (shared with the Python tool, which copies it into its report).
+    /// Film info kept in `info` (written into exported files).
     public func infoText(_ key: String) -> String {
         switch info?[key] {
         case .string(let s): s
@@ -254,7 +254,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         return (scenes ?? [:]).keys.filter { Int($0).map(r.contains) ?? false }.sorted { Int($0)! < Int($1)! }
     }
 
-    /// The scene's own overrides (several anchors in one scene add up, as in Python).
+    /// The scene's own overrides (several anchors in one scene add up).
     public func sceneOverrides(_ k: Int, of plan: FilmPlan) -> Overrides {
         anchors(inScene: k, of: plan).reduce(Overrides()) { $0.merged(with: scenes![$1]!) }
     }
@@ -278,7 +278,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         return base.merged(with: sceneOverrides(k, of: plan))
     }
 
-    /// Frames left out of the film (as Python's `recipe.removed_runs`): the
+    /// Frames left out of the film: the
     /// automatic blank runs the recipe doesn't keep, plus its own removals.
     public func removedRuns(of plan: FilmPlan) -> [ClosedRange<Int>] {
         removedRuns(blankRuns: plan.blankRuns ?? [], frames: plan.frames)

@@ -10,7 +10,7 @@ let usage = """
 superette-cli: the Superette engine without the app
 
   superette-cli frame  PLAN FRAME [FRAME ...] [-o DIR] [--mode restored|before|original]
-      write finished frames as PNG (to compare with tools/reference_frame.py)
+      write finished frames as PNG
   superette-cli export PLAN [-o FILE] [--frames A-B] [--preset highQuality|compatible|small|master] [--rate 25]
       render the film (or a frame range) to a verified MP4
 
@@ -22,7 +22,7 @@ superette-cli: the Superette engine without the app
       analysis (cached in DIR) and plan: writes DIR/<name>.plan.json, applying
       DIR/<name>.recipe.json; DIR defaults to a "processed" folder near the scan
 
-PLAN is a <name>.plan.json (from `plan` or `super8 --preview-only`); its
+PLAN is a <name>.plan.json (from `plan`); its
 <name>.recipe.json is applied if present.
 """
 
@@ -142,7 +142,7 @@ if command == "analyse" || command == "plan" {
             let files = ScanFiles(scan: scan, folder: folder)
             let t0 = Date()
             let plan: FilmPlan
-            if let a = analysisArg {  // a given analysis (e.g. converted from the Python tool's), not the cache
+            if let a = analysisArg {  // a given analysis, not the cache
                 let an = try FilmAnalysis.load(URL(fileURLWithPath: a))
                 plan = PlanBuilder.build(an, scan: scan, recipe: try Recipe.load(files.recipe))
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

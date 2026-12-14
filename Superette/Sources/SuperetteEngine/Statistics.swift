@@ -1,6 +1,6 @@
 import Foundation
 
-// Port of pass 2's statistics in the Python reference (`analyse`, `color.shrink`,
+// Port of pass 2's statistics in the former Python tool (`analyse`, `color.shrink`,
 // `color.histograms`, `scenes.thumbnail`, `scenes.frame_diff`, `scenes.detect_cuts`):
 // a small copy of the cropped picture per frame, its colour histograms, a 64 px
 // thumbnail, and a difference score against the previous frame for cut detection.

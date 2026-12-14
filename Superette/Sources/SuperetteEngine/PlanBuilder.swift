@@ -1,6 +1,6 @@
 import Foundation
 
-// The native counterpart of the Python tool's `analyse` + `make_plan` +
+// Ported from the former Python tool's `analyse` + `make_plan` +
 // `write_plan`: from a scan to the plan the app renders from.
 
 /// Everything measured on a scan (both analysis passes). Saved as one binary
@@ -100,7 +100,7 @@ public struct FilmAnalysis: Sendable {
     }
 }
 
-/// Settings of the automatic result (the Python tool's command-line defaults).
+/// Settings of the automatic result (the former Python tool's command-line defaults).
 public struct PlanSettings: Sendable {
     public var fps = 18.0
     public var minScene = 10, cutRatio = 3.0, cutMin = 6.0
@@ -448,7 +448,7 @@ public enum PlanBuilder {
 
 /// Where a scan's files go: `<folder>/<name>.analysis`, `.plan.json` and
 /// `.recipe.json`, with `<name>` the scan's name without a `_18fps` suffix
-/// (as the Python tool names them, so both share recipes).
+/// (as the former Python tool named them).
 public struct ScanFiles: Sendable {
     public let scan: URL
     public let folder: URL
@@ -459,7 +459,7 @@ public struct ScanFiles: Sendable {
     }
 
     /// The folder for a scan opened in the app: a `processed` folder next to
-    /// the scan's folder or one of its parents (as the Python tool uses), else
+    /// the scan's folder or one of its parents (as the former Python tool used), else
     /// a `Superette` folder next to the scan.
     public static func defaultFolder(for scan: URL) -> URL {
         var dir = scan.deletingLastPathComponent()
@@ -490,7 +490,7 @@ public struct ScanFiles: Sendable {
         self.init(scan: folder.appendingPathComponent("\(name).film"), folder: folder)
     }
 
-    /// The exported film, as the Python tool names it: `<name>_18fps.mp4`.
+    /// The exported film, as the former Python tool named it: `<name>_18fps.mp4`.
     public func output(fps: Double, ext: String = "mp4", title: String? = nil) -> URL {
         FilmFiles(plan: plan).output(fps: fps, ext: ext, title: title)
     }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SuperetteEngine
 
-/// Values from the Python reference (`color.adjust`), for the same synthetic curves.
+/// Values from the former Python tool (`color.adjust`), for the same synthetic curves.
 struct ColorTests {
     let base: [[Double]] = (0 ..< 256).map { Double($0) / 255 }.reduce(into: [[], [], []]) { r, x in
         r[0].append(pow(x, 1.1) * 1.05)

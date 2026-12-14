@@ -53,7 +53,7 @@ struct LightTests {
         #expect(abs(out[0][128] - 128.0 / 255) < 1e-9 && abs(out[1][128] - 128.0 / 255) < 1e-9)
     }
 
-    @Test func savedWithPythonStyleKeysAndMerged() throws {
+    @Test func savedWithSnakeCaseKeysAndMerged() throws {
         var o = Overrides(exposure: 0.5)
         o.blackPoint = 0.3
         o.curves = ["rgb": [[0, 0], [0.5, 0.6], [1, 1]]]

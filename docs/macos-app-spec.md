@@ -1,5 +1,7 @@
 # Superette — macOS app spec
 
+> **Note (2026-12-14):** the Python tool this document refers to has been removed; the macOS app in `Superette/` replaced it. The text is kept as written.
+
 Status: draft 2, 2026-12-12, revised after an external review of `app-brief.md`. The Python tool in this repository is the reference implementation; this spec describes the native app that replaces it and manual grading for this archive.
 
 ## 1. Goal

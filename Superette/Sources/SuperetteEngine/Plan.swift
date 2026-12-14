@@ -1,7 +1,6 @@
 import Foundation
 
-/// The automatic result for one film, as written by the Python reference
-/// (`super8 --preview-only` writes `processed/<name>.plan.json`).
+/// The automatic result for one film (`<name>.plan.json`), written by `PlanBuilder`.
 ///
 /// `matrices[i]` maps scan pixel coordinates to the stabilized picture
 /// (`pictureSize`, before the final trim). Only the picture rectangle at
@@ -97,7 +96,7 @@ public struct EngineError: LocalizedError, CustomStringConvertible {
     public var description: String { message }
 }
 
-/// A film's files next to each other in the output folder (as the Python tool
+/// A film's files next to each other in the output folder (as the former Python tool
 /// writes them): `<name>.plan.json`, `<name>.recipe.json`, `<name>_18fps.mp4`.
 public struct FilmFiles: Sendable {
     public let plan: URL
@@ -107,7 +106,7 @@ public struct FilmFiles: Sendable {
     public var folder: URL { plan.deletingLastPathComponent() }
     public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
 
-    /// `<name>_<rate>fps.<ext>`, as the Python tool names its output (the rate is the
+    /// `<name>_<rate>fps.<ext>`, as the former Python tool named its output (the rate is the
     /// file's: the standard rate when frames are repeated to reach one).
     /// `title`: the film's own name (the recipe's title), used instead of the scan's when set.
     public func output(fps: Double, ext: String = "mp4", title: String? = nil, in folder: URL? = nil) -> URL {

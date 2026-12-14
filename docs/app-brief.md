@@ -1,5 +1,7 @@
 # Superette (Super 8 restoration for macOS): concept brief
 
+> **Note (2026-12-14):** the Python tool this document refers to has been removed; the macOS app in `Superette/` replaced it. The text is kept as written.
+
 A one-page summary of a planned native macOS app for restoring a family Super 8 archive. Written for review: what it does, how it works, and what has already been proven. The full spec is in `macos-app-spec.md`.
 
 ## Context

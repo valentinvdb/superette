@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-// Port of `stabilize.MotionEstimator` in the Python reference: the camera's
+// Port of `stabilize.MotionEstimator` in the former Python tool: the camera's
 // motion between consecutive (already sprocket-registered) frames, from
 // feature points tracked with pyramidal Lucas-Kanade and a RANSAC fit of
 // translation + rotation, started from a coarse phase-correlation shift so
