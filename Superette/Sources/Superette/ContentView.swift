@@ -2,6 +2,12 @@ import SuperetteEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Color {
+    /// The very dark grey around the picture and behind the inspector.
+    static let panelGrey = 0.11
+    static let panel = Color(white: panelGrey)
+}
+
 struct ContentView: View {
     @Bindable var model: FilmModel
     @State private var showInspector = true
@@ -251,7 +257,7 @@ struct Transport: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(Color.panel)
     }
 
     /// Where the picture is in the film (its scenes in order, without the left-out ones), and in the scan.
@@ -266,7 +272,25 @@ struct Transport: View {
         return "\(timecode(t, fps: model.fps)) / \(timecode(total, fps: model.fps))  ·  frame \(model.frame)"
     }
 
+    /// Play and time on the left, view options on the right; on two lines when the window is narrow.
     var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                playAndTime
+                Spacer(minLength: 8)
+                options
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                playAndTime
+                HStack(spacing: 12) {
+                    Spacer(minLength: 0)
+                    options
+                }
+            }
+        }
+    }
+
+    var playAndTime: some View {
         HStack(spacing: 12) {
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").frame(width: 16)
@@ -274,9 +298,14 @@ struct Transport: View {
             .buttonStyle(.borderless)
             .help("Play / pause (Space)")
             Text(position).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize()
                 .help("Time in the film as exported (left-out scenes don't count), and the frame in the scan")
-            Spacer()
-            Toggle("Loop scene", isOn: $model.loopScene).toggleStyle(.button).help("Loop the scene (L)")
+        }
+    }
+
+    var options: some View {
+        HStack(spacing: 12) {
+            Toggle("Loop scene", isOn: $model.loopScene).toggleStyle(.button).fixedSize().help("Loop the scene (L)")
             Picker("View", selection: $model.mode) {
                 Text("Restored").tag(ViewMode.restored)
                 Text("Before").tag(ViewMode.before)
@@ -286,7 +315,7 @@ struct Transport: View {
             .labelsHidden()
             .frame(width: 220)
             .help("Before (B): colour corrections off. Scan (⇧B): the untouched scan.")
-            Toggle("100%", isOn: $model.zoom100).toggleStyle(.button).help("Pixel zoom (Z)")
+            Toggle("100%", isOn: $model.zoom100).toggleStyle(.button).fixedSize().help("Pixel zoom (Z)")
         }
     }
 }
@@ -372,84 +401,270 @@ struct ChapterBar: View {
 
 struct Inspector: View {
     let model: FilmModel
+    /// What the colour and light sliders change: the scene on screen, or the film's look (every scene).
+    @AppStorage("inspectorScope") private var wholeFilm = false
 
     func sceneTitle(_ k: Int, of plan: FilmPlan) -> String {
         let name = model.openName.map { model.sceneName(SceneID(film: $0, start: plan.scenes[k].start)) } ?? ""
-        return "Scene \(k + 1) of \(plan.scenes.count)" + (name.isEmpty ? "" : ": \(name)")
+        return name.isEmpty ? "Scene \(k + 1) of \(plan.scenes.count)" : name
     }
 
     var body: some View {
         let k = model.scene
         let plan = model.plan!
-        Form {
-            Section {
-                LabeledContent(sceneTitle(k, of: plan)) {
-                    Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit()
-                }
-                ForEach(model.flags(k), id: \.code) { f in
-                    HStack {
-                        Label(f.text, systemImage: "flag.fill").foregroundStyle(.orange)
+        let out = model.isRemoved(k)
+        // the toolbar's height, counted once: the scroll view starts under the toolbar and its content below it
+        GeometryReader { geo in
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: max(geo.safeAreaInsets.top, 52))  // under the toolbar
+                // the scene: name, time, flags, leaving out, cuts
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(sceneTitle(k, of: plan)).font(.headline).lineLimit(2)
                         Spacer()
-                        Button("Dismiss", systemImage: "xmark.circle") { model.dismissFlag(f.code) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
-                            .help("Looked at it: don't flag this scene for this again")
+                        Text(timecode(plan.scenes[k].start, fps: model.fps)).monospacedDigit().foregroundStyle(.secondary)
                     }
-                }
-                if model.flags(k).count > 1, let s = model.currentScene {
-                    Button("Mark Scene as Checked", systemImage: "checkmark") { model.setChecked(true, scenes: [s]) }
-                        .help("Looked at it: dismiss all its flags (C)")
-                }
-                if model.hasDismissed() {
-                    Button("Show dismissed flags again") { model.restoreFlags() }.buttonStyle(.link)
-                }
-                Toggle(isOn: Binding(get: { model.isRemoved(model.scene) }, set: { model.setLeftOut($0, scene: model.scene) })) {
-                    Text("Leave out of the film")
-                    if model.isBlank(k) {
-                        Text("Detected as blank film, e.g. where two reels were taped together.")
+                    ForEach(model.flags(k), id: \.code) { f in
+                        HStack(alignment: .top) {
+                            Image(systemName: "flag.fill").foregroundStyle(.orange)
+                            Text(f.text).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Dismiss", systemImage: "xmark.circle.fill") { model.dismissFlag(f.code) }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+                                .help("Looked at it: don't flag this scene for this again")
+                        }
+                        .font(.callout)
                     }
+                    HStack {
+                        if model.flags(k).count > 1, let s = model.currentScene {
+                            Button("Mark as Checked", systemImage: "checkmark") { model.setChecked(true, scenes: [s]) }
+                                .help("Looked at it: dismiss all its flags (C)")
+                        }
+                        if model.hasDismissed() {
+                            Button("Show Dismissed Flags") { model.restoreFlags() }.buttonStyle(.link)
+                        }
+                    }
+                    .controlSize(.small)
+                    Toggle(isOn: Binding(get: { model.isRemoved(model.scene) }, set: { model.setLeftOut($0, scene: model.scene) })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Leave out of the film")
+                            if model.isBlank(k) {
+                                Text("Detected as blank film, e.g. where two reels were taped together.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .toggleStyle(.switch).controlSize(.small)
+                    .help("Not played or exported; the scene stays in the list (X)")
+                    HStack {
+                        Button("Split Here", systemImage: "scissors") { model.splitScene() }.disabled(!model.canSplit)
+                            .help("Start a new scene at the current frame (K)")
+                        Button("Join with Previous", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") { model.joinWithPrevious() }
+                            .disabled(!model.canJoin())
+                            .help("Remove the cut at the start of this scene (⇧K)")
+                    }
+                    .controlSize(.small)
                 }
-                .help("Not played or exported; the scene stays in the list (X)")
+                .padding(.horizontal, 14).padding(.vertical, 12)
+
+                Divider().padding(.horizontal, 14)
+
                 HStack {
-                    Button("Split Here") { model.splitScene() }.disabled(!model.canSplit)
-                        .help("Start a new scene at the current frame (K)")
-                    Button("Join with Previous") { model.joinWithPrevious() }.disabled(!model.canJoin())
-                        .help("Remove the cut at the start of this scene (⇧K)")
+                    Text("Adjust").font(.title3.weight(.semibold))
+                    Spacer()
+                    Picker("Adjust", selection: $wholeFilm) {
+                        Text("This Scene").tag(false)
+                        Text("All Scenes").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help("This scene: its own corrections. All scenes: the film's look, applied under every scene's own.")
+                }
+                .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
+
+                let o = wholeFilm ? model.look : model.sceneOverrides()
+                let set: (Overrides) -> Void = { wholeFilm ? model.setLook($0) : model.setScene($0) }
+                AdjustGroup("Light", icon: "sun.max", key: "light", overrides: o, keys: [\.exposure, \.contrast], set: set) {
+                    BarSlider("Exposure", value: o.exposure, range: -2 ... 2) { v in var x = o; x.exposure = v; set(x) }
+                    BarSlider("Contrast", value: o.contrast, range: -1 ... 1) { v in var x = o; x.contrast = v; set(x) }
+                }
+                .disabled(out)
+                AdjustGroup("Colour", icon: "circle.lefthalf.filled.righthalf.striped.horizontal", key: "colour", overrides: o,
+                            keys: [\.saturation, \.warmth, \.tint], set: set) {
+                    BarSlider("Saturation", value: o.saturation, range: -1 ... 1) { v in var x = o; x.saturation = v; set(x) }
+                    BarSlider("Warmth", value: o.warmth, range: -2 ... 2) { v in var x = o; x.warmth = v; set(x) }
+                    BarSlider("Tint", value: o.tint, range: -2 ... 2) { v in var x = o; x.tint = v; set(x) }
+                }
+                .disabled(out)
+                AdjustGroup("Correction", icon: "wand.and.stars", key: "auto", overrides: o, keys: [\.strength], set: set) {
+                    BarSlider("Strength", value: o.strength, range: 0 ... 1, neutral: 1) { v in var x = o; x.strength = v; set(x) }
+                        .help("How much of the measured correction (colour cast, fading, levels) is applied")
+                }
+                .disabled(out)
+                if !wholeFilm {
+                    AdjustGroup("Steadiness", icon: "camera.metering.center.weighted", key: "steady",
+                                adjusted: model.stability() != "normal", reset: { model.setStability("normal") }) {
+                        Picker("Steadiness", selection: Binding(get: { model.stability() }, set: { model.setStability($0) })) {
+                            Text("Off").tag("off")
+                            Text("Light").tag("light")
+                            Text("Normal").tag("normal")
+                            Text("Strong").tag("strong")
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        Text(model.canReplan ? "Light keeps more of the camera's own movement; strong holds the picture steadier and crops a little more."
+                             : "Open the scan itself (not its plan) to change steadiness and cuts.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .disabled(!model.canReplan || out)
+                }
+
+                Divider().padding(.horizontal, 14).padding(.top, 10)
+
+                AdjustGroup("Speed", icon: "speedometer", key: "speed", adjusted: false, reset: nil) {
+                    Picker("Shot at", selection: Binding(get: { model.fps }, set: { model.setFPS($0) })) {
+                        ForEach([16.0, 18, 24], id: \.self) { Text("\(Int($0)) fps").tag($0) }
+                        if ![16.0, 18, 24].contains(model.fps) { Text(String(format: "%g fps", model.fps)).tag(model.fps) }
+                    }
+                }
+                AdjustGroup("Film", icon: "film", key: "info", adjusted: false, reset: nil) {
+                    FilmInfoSection(model: model)
                 }
             }
-            Section {
-                Picker("Steadiness", selection: Binding(get: { model.stability() }, set: { model.setStability($0) })) {
-                    Text("Off").tag("off")
-                    Text("Light").tag("light")
-                    Text("Normal").tag("normal")
-                    Text("Strong").tag("strong")
-                }
-                .pickerStyle(.segmented)
-                .disabled(!model.canReplan || model.isRemoved(k))
-            } header: {
-                Text("Camera shake")
-            } footer: {
-                if !model.canReplan {
-                    Text("Open the scan itself (not its plan) to change steadiness and cuts.").foregroundStyle(.secondary)
-                } else {
-                    Text("Light keeps more of the camera's own movement; strong holds the picture steadier and crops a little more.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            ColorSection(title: "Colour and light", overrides: model.sceneOverrides(), reset: "Reset scene") {
-                model.setScene($0)
-            }
-            Section("Speed") {
-                Picker("Shot at", selection: Binding(get: { model.fps }, set: { model.setFPS($0) })) {
-                    ForEach([16.0, 18, 24], id: \.self) { Text("\(Int($0)) fps").tag($0) }
-                    if ![16.0, 18, 24].contains(model.fps) { Text(String(format: "%g fps", model.fps)).tag(model.fps) }
-                }
-            }
-            ColorSection(title: "Film look (all scenes)", overrides: model.look, reset: "Reset look") {
-                model.setLook($0)
-            }
-            FilmInfoSection(model: model)
+            .padding(.bottom, 14)
         }
-        .formStyle(.grouped)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .defaultScrollAnchor(.top)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(Color.panel)
+    }
+}
+
+/// A collapsible group of adjustments, as in Photos: a header with its icon and title,
+/// a revert arrow while it is changed and an AUTO badge while it is left to the automatic correction.
+struct AdjustGroup<Content: View>: View {
+    let title: String
+    let icon: String
+    let adjusted: Bool
+    let reset: (() -> Void)?
+    @ViewBuilder let content: Content
+    @AppStorage private var open: Bool
+
+    init(_ title: String, icon: String, key: String, adjusted: Bool, reset: (() -> Void)?, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.icon = icon
+        self.adjusted = adjusted
+        self.reset = reset
+        self.content = content()
+        _open = AppStorage(wrappedValue: true, "inspectorGroup." + key)
+    }
+
+    /// A group of colour sliders: changed when any of `keys` is set; the arrow puts them back to automatic.
+    init(_ title: String, icon: String, key: String, overrides: Overrides, keys: [WritableKeyPath<Overrides, Double?>],
+         set: @escaping (Overrides) -> Void, @ViewBuilder content: () -> Content) {
+        var cleared = overrides
+        for k in keys { cleared[keyPath: k] = nil }
+        self.init(title, icon: icon, key: key, adjusted: cleared != overrides, reset: { set(cleared) }, content: content)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 12)
+                Image(systemName: icon).foregroundStyle(.secondary).frame(width: 20)
+                Text(title).font(.title3)
+                Spacer()
+                if let reset {
+                    Button { reset() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(adjusted ? .primary : .tertiary)
+                        .disabled(!adjusted)
+                        .help("Back to automatic")
+                    Text("AUTO")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .foregroundStyle(adjusted ? Color.secondary : Color.primary)
+                        .background(Capsule().fill(adjusted ? Color.clear : Color.primary.opacity(0.12)))
+                        .overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+                        .help(adjusted ? "Changed by hand" : "Left to the automatic correction")
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } }
+            if open {
+                VStack(alignment: .leading, spacing: 6) { content }
+                    .padding(.leading, 20)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+}
+
+/// A Photos-style slider: the whole bar is the control. The name on the left, the value on
+/// the right; drag sideways to change it (relative, so a click doesn't jump), double-click to reset.
+struct BarSlider: View {
+    let label: String
+    let value: Double?
+    let range: ClosedRange<Double>
+    var neutral: Double = 0
+    let set: (Double?) -> Void
+    @State private var dragStart: Double?
+    @State private var hovering = false
+
+    init(_ label: String, value: Double?, range: ClosedRange<Double>, neutral: Double = 0, set: @escaping (Double?) -> Void) {
+        self.label = label
+        self.value = value
+        self.range = range
+        self.neutral = neutral
+        self.set = set
+    }
+
+    var body: some View {
+        let v = value ?? neutral
+        let span = range.upperBound - range.lowerBound
+        GeometryReader { geo in
+            let w = geo.size.width
+            let x = { (t: Double) in CGFloat((t - range.lowerBound) / span) * w }
+            // filled from the neutral point (or the start, when neutral is an end) to the value
+            let origin = neutral > range.lowerBound && neutral < range.upperBound ? neutral : range.lowerBound
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(hovering || dragStart != nil ? 0.10 : 0.07))
+                Rectangle().fill(Color.primary.opacity(0.16))
+                    .frame(width: abs(x(v) - x(origin)))
+                    .offset(x: min(x(v), x(origin)))
+                Rectangle().fill(Color.primary.opacity(value == nil ? 0.35 : 0.9))
+                    .frame(width: 2)
+                    .offset(x: min(max(x(v) - 1, 0), w - 2))
+                HStack {
+                    Text(label)
+                    Spacer()
+                    Text(value == nil ? "Auto" : String(format: neutral == 1 ? "%.0f%%" : "%+.2f", neutral == 1 ? v * 100 : v))
+                        .monospacedDigit()
+                        .foregroundStyle(value == nil ? .secondary : .primary)
+                }
+                .padding(.horizontal, 10)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { g in
+                    let start = dragStart ?? v
+                    if dragStart == nil { dragStart = start }
+                    var t = start + Double(g.translation.width / max(w, 1)) * span
+                    t = min(max(t, range.lowerBound), range.upperBound)
+                    if abs(t - neutral) < span * 0.01 { t = neutral }  // a small catch at neutral
+                    t = (t * 100).rounded() / 100
+                    set(t == neutral ? nil : t)
+                }
+                .onEnded { _ in dragStart = nil })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { set(nil) })
+            .onHover { hovering = $0 }
+        }
+        .frame(height: 26)
+        .help("Drag sideways to change; double-click for automatic")
     }
 }
 
@@ -462,12 +677,26 @@ struct FilmInfoSection: View {
     @State private var description = ""
 
     var body: some View {
-        Section("Film") {
-            TextField("Title", text: $title, prompt: Text(model.title)).onSubmit(save)
-            TextField("Year", text: $year).onSubmit(save)
-            TextField("Place", text: $place).onSubmit(save)
-            TextField("Description", text: $description, axis: .vertical).lineLimit(2 ... 5).onSubmit(save)
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
+            GridRow {
+                Text("Title").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                TextField("Title", text: $title, prompt: Text(model.title)).onSubmit(save)
+            }
+            GridRow {
+                Text("Year").foregroundStyle(.secondary)
+                TextField("Year", text: $year).onSubmit(save)
+            }
+            GridRow {
+                Text("Place").foregroundStyle(.secondary)
+                TextField("Place", text: $place).onSubmit(save)
+            }
+            GridRow {
+                Text("About").foregroundStyle(.secondary)
+                TextField("Description", text: $description, axis: .vertical).lineLimit(2 ... 5).onSubmit(save)
+            }
         }
+        .textFieldStyle(.roundedBorder)
+        .labelsHidden()
         .onAppear(perform: load)
         .onChange(of: model.title) { load() }
         .onChange(of: [title, year, place, description]) { save() }
@@ -537,62 +766,6 @@ struct ContactSheet: View {
             }
             .onAppear { if let s = model.currentScene { proxy.scrollTo(s, anchor: .center) } }
             .onAppear { model.library.requestSceneThumbs(Array(Set(seq.map(\.film))).filter { $0 != model.openName }) }
-        }
-    }
-}
-
-struct ColorSection: View {
-    let title: String
-    let overrides: Overrides
-    let reset: String
-    let set: (Overrides) -> Void
-
-    var body: some View {
-        Section {
-            slider("Auto strength", \.strength, 0 ... 1, neutral: 1, format: { "\(Int(($0 * 100).rounded()))%" })
-            slider("Warmth", \.warmth, -2 ... 2, left: "cooler", right: "warmer")
-            slider("Tint", \.tint, -2 ... 2, left: "green", right: "magenta")
-            slider("Exposure", \.exposure, -2 ... 2, left: "darker", right: "brighter")
-            slider("Contrast", \.contrast, -1 ... 1, left: "less", right: "more")
-            slider("Saturation", \.saturation, -1 ... 1, left: "less", right: "more")
-        } header: {
-            HStack {
-                Text(title)
-                Spacer()
-                let adjusted = !overrides.normalized().isEmpty
-                Text(adjusted ? "Adjusted" : "Auto").foregroundStyle(adjusted ? .primary : .secondary)
-                if adjusted {
-                    Button(reset) { var o = Overrides(); o.stability = overrides.stability; set(o) }
-                        .buttonStyle(.link)
-                }
-            }
-        }
-    }
-
-    func slider(_ label: String, _ key: WritableKeyPath<Overrides, Double?>, _ range: ClosedRange<Double>,
-                neutral: Double = 0, left: String? = nil, right: String? = nil,
-                format: (Double) -> String = { String(format: "%+.2f", $0) }) -> some View {
-        let value = overrides[keyPath: key] ?? neutral
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                Spacer()
-                Text(abs(value - neutral) < 1e-6 ? "Auto" : format(value))
-                    .monospacedDigit().foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(get: { value }, set: { v in
-                var o = overrides
-                let snapped = abs(v - neutral) < (range.upperBound - range.lowerBound) * 0.01 ? neutral : v
-                o[keyPath: key] = (snapped * 100).rounded() / 100
-                set(o)
-            }), in: range) {
-                EmptyView()
-            } minimumValueLabel: {
-                Text(left ?? "").font(.caption2).foregroundStyle(.secondary)
-            } maximumValueLabel: {
-                Text(right ?? "").font(.caption2).foregroundStyle(.secondary)
-            }
-            .labelsHidden()
         }
     }
 }

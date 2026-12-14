@@ -12,7 +12,7 @@ struct ViewerView: NSViewRepresentable {
     func makeNSView(context: Context) -> MTKView {
         let v = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         v.colorPixelFormat = .bgra8Unorm
-        v.clearColor = MTLClearColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1)
+        v.clearColor = MTLClearColor(red: Color.panelGrey, green: Color.panelGrey, blue: Color.panelGrey, alpha: 1)
         v.enableSetNeedsDisplay = true
         v.isPaused = true
         v.framebufferOnly = true

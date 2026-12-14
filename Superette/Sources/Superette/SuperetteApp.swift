@@ -41,6 +41,19 @@ struct SuperetteApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .onAppear {
                     installKeyHandler()
+                    // `open Superette.app --args -openFilm "<name>"`: starts on that film (for checking the app)
+                    if let name = UserDefaults.standard.string(forKey: "openFilm") {
+                        Task { @MainActor in
+                            // once the library has found the film
+                            for _ in 0 ..< 40 {
+                                if model.library.item(named: name)?.outline != nil {
+                                    model.openFilm(name)
+                                    break
+                                }
+                                try? await Task.sleep(for: .milliseconds(500))
+                            }
+                        }
+                    }
                 }
                 .onDisappear { model.saveNow() }
         }
