@@ -11,9 +11,30 @@ public struct Overrides: Codable, Sendable, Equatable {
     public var contrast: Double?
     public var saturation: Double?
     public var stability: String?
+    /// Light, as in Photos (each -1...1; 0 or missing: untouched).
+    public var brilliance: Double?
+    public var highlights: Double?
+    public var shadows: Double?
+    public var brightness: Double?
+    public var blackPoint: Double?
+    /// Tone curves through [x, y] points (0...1): "rgb" for all channels, then "r", "g", "b".
+    public var curves: [String: [[Double]]]?
+
+    enum CodingKeys: String, CodingKey {
+        case strength, warmth, tint, exposure, contrast, saturation, stability
+        case brilliance, highlights, shadows, brightness, blackPoint = "black_point", curves
+    }
 
     public init(strength: Double? = nil, warmth: Double? = nil, tint: Double? = nil, exposure: Double? = nil,
-                contrast: Double? = nil, saturation: Double? = nil, stability: String? = nil) {
+                contrast: Double? = nil, saturation: Double? = nil, stability: String? = nil,
+                brilliance: Double? = nil, highlights: Double? = nil, shadows: Double? = nil, brightness: Double? = nil,
+                blackPoint: Double? = nil, curves: [String: [[Double]]]? = nil) {
+        self.brilliance = brilliance
+        self.highlights = highlights
+        self.shadows = shadows
+        self.brightness = brightness
+        self.blackPoint = blackPoint
+        self.curves = curves
         self.strength = strength
         self.warmth = warmth
         self.tint = tint
@@ -26,6 +47,12 @@ public struct Overrides: Codable, Sendable, Equatable {
     public static let ranges: [WritableKeyPath<Overrides, Double?>: ClosedRange<Double>] = [
         \.strength: 0 ... 1, \.warmth: -2 ... 2, \.tint: -2 ... 2,
         \.exposure: -2 ... 2, \.contrast: -1 ... 1, \.saturation: -1 ... 1,
+        \.brilliance: -1 ... 1, \.highlights: -1 ... 1, \.shadows: -1 ... 1, \.brightness: -1 ... 1, \.blackPoint: -1 ... 1,
+    ]
+
+    /// The settings that add up between the film's look and a scene (all but strength, stability and curves).
+    public static let additive: [WritableKeyPath<Overrides, Double?>] = [
+        \.warmth, \.tint, \.exposure, \.contrast, \.saturation, \.brilliance, \.highlights, \.shadows, \.brightness, \.blackPoint,
     ]
 
     public var isEmpty: Bool { self == Overrides() }
@@ -34,21 +61,27 @@ public struct Overrides: Codable, Sendable, Equatable {
     public func normalized() -> Overrides {
         var o = self
         if let s = o.strength, abs(s - 1) < 1e-6 { o.strength = nil }
-        for k in [\Overrides.warmth, \.tint, \.exposure, \.contrast, \.saturation] {
+        for k in Self.additive {
             if let v = o[keyPath: k], abs(v) < 1e-6 { o[keyPath: k] = nil }
+        }
+        // straight curves change nothing
+        if let c = o.curves {
+            let kept = c.filter { !ToneCurve.isIdentity($0.value) }
+            o.curves = kept.isEmpty ? nil : kept
         }
         return o
     }
 
     /// Film look plus a scene's own adjustments: values add up, except
-    /// strength and stability, which the scene replaces (as in Python).
+    /// strength, stability and each curve, which the scene replaces (as in Python).
     public func merged(with scene: Overrides) -> Overrides {
         var o = self
         if let v = scene.strength { o.strength = v }
         if let v = scene.stability { o.stability = v }
-        for k in [\Overrides.warmth, \.tint, \.exposure, \.contrast, \.saturation] {
+        for k in Self.additive {
             if let v = scene[keyPath: k] { o[keyPath: k] = (o[keyPath: k] ?? 0) + v }
         }
+        if let c = scene.curves { o.curves = (o.curves ?? [:]).merging(c) { _, new in new } }
         return o
     }
 }
