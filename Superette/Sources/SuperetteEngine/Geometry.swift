@@ -146,32 +146,39 @@ public func findSprocket(_ frames: [ScanImage]) throws -> Sprocket {
         colfrac[x] = median(per)
     }
 
-    var best: (score: Double, side: String, x0: Int, x1: Int)?
+    // Candidates: bright columns near an edge. A bright wall or dress in the picture can look like
+    // that too, so what counts first is behaving like a hole: one clean run of the same height at the
+    // same place in as many frames as possible.
+    var best: (steady: Double, score: Double, sprocket: Sprocket)?
+    var candidates = false
     for (side, lo, hi) in [("left", 0, zone), ("right", w - zone, w)] {
         let sl = Array(colfrac[lo ..< hi])
         for (a, b) in runs(sl.map { $0 > 0.3 }) {
-            let width = b - a
-            guard Double(width) >= 0.008 * Double(w), Double(width) <= 0.1 * Double(w) else { continue }
-            let score = Double(width) * sl[a ..< b].reduce(0, +) / Double(width)
-            if best == nil || score > best!.score { best = (score, side, a + lo, b + lo) }
+            guard Double(b - a) >= 0.004 * Double(w), Double(b - a) <= 0.1 * Double(w) else { continue }
+            candidates = true
+            let (x0, x1) = (a + lo, b + lo)
+            // vertical size and position from frames where the hole is one clean run
+            let ia = x0 + (x1 - x0) / 4, ib = x1 - (x1 - x0) / 4
+            var heights: [Double] = [], centers: [Double] = []
+            for m in masks {
+                let prof = (0 ..< h).map { y in Double((ia ..< ib).reduce(0) { $0 + (m[y * w + $1] ? 1 : 0) }) / Double(ib - ia) > 0.8 }
+                let rs = runs(prof).filter { 0.1 * Double(h) < Double($0.1 - $0.0) && Double($0.1 - $0.0) < 0.45 * Double(h) }
+                if rs.count == 1 {
+                    heights.append(Double(rs[0].1 - rs[0].0))
+                    centers.append(Double(rs[0].0 + rs[0].1) / 2)
+                }
+            }
+            guard heights.count >= 3 else { continue }
+            let mh = median(heights), mc = median(centers)
+            let same = zip(heights, centers).filter { abs($0 - mh) < 0.02 * Double(h) && abs($1 - mc) < 0.08 * Double(h) }.count
+            let steady = Double(same) / Double(masks.count), score = sl[a ..< b].reduce(0, +)
+            if best == nil || (steady, score) > (best!.steady, best!.score) {
+                best = (steady, score, Sprocket(side: side, x0: x0, x1: x1, height: Int(mh), center: mc, threshold: thr))
+            }
         }
     }
-    guard let best else { throw GeometryError.noSprocket }
-    let (x0, x1) = (best.x0, best.x1)
-
-    // vertical size and position from frames where the hole is one clean run
-    let ia = x0 + (x1 - x0) / 4, ib = x1 - (x1 - x0) / 4
-    var heights: [Double] = [], centers: [Double] = []
-    for m in masks {
-        let prof = (0 ..< h).map { y in Double((ia ..< ib).reduce(0) { $0 + (m[y * w + $1] ? 1 : 0) }) / Double(ib - ia) > 0.8 }
-        let rs = runs(prof).filter { 0.1 * Double(h) < Double($0.1 - $0.0) && Double($0.1 - $0.0) < 0.45 * Double(h) }
-        if rs.count == 1 {
-            heights.append(Double(rs[0].1 - rs[0].0))
-            centers.append(Double(rs[0].0 + rs[0].1) / 2)
-        }
-    }
-    guard heights.count >= 3 else { throw GeometryError.noSprocketHeight }
-    return Sprocket(side: best.side, x0: x0, x1: x1, height: Int(median(heights)), center: median(centers), threshold: thr)
+    guard let best else { throw candidates ? GeometryError.noSprocketHeight : GeometryError.noSprocket }
+    return best.sprocket
 }
 
 /// Per-frame sprocket position: box matched filter, then sub-pixel edges.

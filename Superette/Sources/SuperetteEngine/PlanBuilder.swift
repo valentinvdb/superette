@@ -16,6 +16,13 @@ public struct FilmAnalysis: Sendable {
         public var thumbSize: [Int]  // w, h
         public var scanSize: [Int]
         public var sourceFrames: Int
+
+        /// Made by this version, or by one that would have given the same. Version 1 could take a bright
+        /// strip of picture on the right for the sprocket hole, which put the crop in the wrong place:
+        /// those are made again.
+        public var isCurrent: Bool {
+            version == FilmAnalysis.version || (version == 1 && geometry.sprocket.side == "left")
+        }
     }
 
     /// Identifies the scan the analysis was made from.
@@ -30,7 +37,7 @@ public struct FilmAnalysis: Sendable {
         }
     }
 
-    public static let version = 1
+    public static let version = 2
     public var header: Header
     public var hists: [Int32]
     public var thumbs: [UInt8]
@@ -73,7 +80,7 @@ public struct FilmAnalysis: Sendable {
         let header = try JSONDecoder().decode(Header.self, from: d.subdata(in: 16 ..< 16 + len))
         let n = header.diff.count
         let hb = n * 3 * 256 * 4, tb = n * header.thumbSize[0] * header.thumbSize[1] * 3
-        guard header.version == version, d.count == 16 + len + hb + tb, header.motion.count == n,
+        guard header.isCurrent, d.count == 16 + len + hb + tb, header.motion.count == n,
               header.geometry.centers.count == n else { throw EngineError("\(url.lastPathComponent): inconsistent analysis") }
         var hists = [Int32](repeating: 0, count: n * 768)
         hists.withUnsafeMutableBytes { _ = d.copyBytes(to: $0, from: 16 + len ..< 16 + len + hb) }
@@ -499,7 +506,7 @@ public struct ScanFiles: Sendable {
     /// The analysis next to the plan is up to date with the scan.
     public var isAnalysed: Bool {
         guard let h = FilmAnalysis.header(analysis), let key = try? FilmAnalysis.Key(scan: scan) else { return false }
-        return h.version == FilmAnalysis.version && h.key == key && FileManager.default.fileExists(atPath: plan.path)
+        return h.isCurrent && h.key == key && FileManager.default.fileExists(atPath: plan.path)
     }
 
     /// The analysis (cached; redone when the scan changed) and a fresh plan
