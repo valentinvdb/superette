@@ -82,6 +82,12 @@ struct ViewerView: NSViewRepresentable {
                 enc.setVertexBytes(&rect, length: 16, index: 0)
                 enc.setFragmentTexture(tex, index: 0)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+                if model.mode == .original {
+                    // what the finished picture keeps of the scan
+                    try r.drawCropMarks(enc, frame: shown.index, scan: (w, h), half: SIMD2(sx, sy),
+                                        drawable: (Int(ds.width), Int(ds.height)),
+                                        line: Float(view.window?.backingScaleFactor ?? 2), format: view.colorPixelFormat)
+                }
                 enc.endEncoding()
                 cmd.present(drawable)
                 cmd.commit()

@@ -102,4 +102,39 @@ fragment float4 displayFragment(VOut in [[stage_in]], texture2d<float> tex [[tex
     constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
     return float4(tex.sample(s, in.uv).rgb, 1.0);
 }
+
+// Crop marks: a frame around the picture's edges, drawn over the scan.
+struct CropOut {
+    float4 pos [[position]];
+    float2 q;  // output pixel (edges at 0 and size)
+};
+
+struct CropParams {
+    float4 corners[4];  // normalized device coordinates, in triangle strip order
+    float4 size;        // output size in pixels, drawable pixels per output pixel, line width in drawable pixels
+};
+
+vertex CropOut cropVertex(uint vid [[vertex_id]], constant CropParams &P [[buffer(0)]]) {
+    // a little larger than the picture, so that the outer half of the line fits
+    float2 t = float2(vid & 1, vid >> 1);
+    float2 m = (P.size.w + 2.0) / (P.size.z * P.size.xy);
+    float2 e = t * (1.0 + 2.0 * m) - m;
+    float2 o = P.corners[0].xy, dx = P.corners[1].xy - o, dy = P.corners[2].xy - o;
+    CropOut v;
+    v.pos = float4(o + dx * e.x + dy * e.y, 0.0, 1.0);
+    v.q = e * P.size.xy;
+    return v;
+}
+
+fragment float4 cropFragment(CropOut in [[stage_in]], constant CropParams &P [[buffer(0)]]) {
+    // distance to the frame, in drawable pixels
+    float2 d2 = abs(in.q - P.size.xy * 0.5) - P.size.xy * 0.5;
+    float d = abs(max(d2.x, d2.y)) * P.size.z;
+    float half_ = P.size.w * 0.5;
+    float line = clamp(half_ - d + 0.5, 0.0, 1.0);
+    float edge = clamp(half_ + 1.0 - d + 0.5, 0.0, 1.0) * 0.5;  // dark rim: visible on bright film too
+    float a = max(line, edge);
+    if (a <= 0.0) discard_fragment();
+    return float4(float3(line), a);  // premultiplied
+}
 """#

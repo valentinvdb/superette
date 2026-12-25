@@ -196,6 +196,7 @@ public final class Renderer: @unchecked Sendable {
     // MARK: display (viewer)
 
     var displayPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
+    var cropPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
 
     public func displayPipeline(for format: MTLPixelFormat) throws -> MTLRenderPipelineState {
         if let p = displayPipelines[format] { return p }
@@ -206,6 +207,49 @@ public final class Renderer: @unchecked Sendable {
         let p = try device.makeRenderPipelineState(descriptor: d)
         displayPipelines[format] = p
         return p
+    }
+
+    /// The corners of the finished picture of frame `i` on the scan (top left, top right, bottom left,
+    /// bottom right), in scan pixels measured from the scan's top left edge.
+    public func cropCorners(frame i: Int) -> [SIMD2<Double>] {
+        let (p, _) = params(frame: i, mode: .before, scan: (plan.scanSize[0], plan.scanSize[1]))
+        let w = Float(plan.outputWidth), h = Float(plan.outputHeight)
+        return [(0, 0), (w, 0), (0, h), (w, h)].map { (x: Float, y: Float) in
+            // pixel centres are whole numbers in the matrices, edges half a pixel off
+            let u = SIMD3<Float>(x - 0.5 + p.offset.x, y - 0.5 + p.offset.y, 1)
+            let sx = p.m0.x * u.x + p.m0.y * u.y + p.m0.z, sy = p.m1.x * u.x + p.m1.y * u.y + p.m1.z
+            return SIMD2(Double(sx) + 0.5, Double(sy) + 0.5)
+        }
+    }
+
+    /// Draws the crop of frame `i` as thin lines over the scan. `half`: the scan's half size on the
+    /// drawable in normalized device coordinates; `line`: line width in drawable pixels.
+    public func drawCropMarks(_ enc: MTLRenderCommandEncoder, frame i: Int, scan: (Int, Int), half: SIMD2<Float>,
+                              drawable: (Int, Int), line: Float, format: MTLPixelFormat) throws {
+        if cropPipelines[format] == nil {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: "cropVertex")
+            d.fragmentFunction = library.makeFunction(name: "cropFragment")
+            let c = d.colorAttachments[0]!
+            c.pixelFormat = format
+            c.isBlendingEnabled = true
+            c.sourceRGBBlendFactor = .one
+            c.sourceAlphaBlendFactor = .one
+            c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            cropPipelines[format] = try device.makeRenderPipelineState(descriptor: d)
+        }
+        let corners = cropCorners(frame: i)
+        var p = corners.map { c in
+            SIMD4<Float>((Float(c.x) / Float(scan.0) * 2 - 1) * half.x, (1 - Float(c.y) / Float(scan.1) * 2) * half.y, 0, 1)
+        }
+        let perScan = half.x * Float(drawable.0) / Float(scan.0)
+        let perPixel = perScan * Float(simd_distance(corners[0], corners[1])) / Float(plan.outputWidth)
+        p.append(SIMD4(Float(plan.outputWidth), Float(plan.outputHeight), perPixel, line))
+        enc.setRenderPipelineState(cropPipelines[format]!)
+        enc.setVertexBytes(&p, length: 80, index: 0)
+        enc.setFragmentBytes(&p, length: 80, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 }
 

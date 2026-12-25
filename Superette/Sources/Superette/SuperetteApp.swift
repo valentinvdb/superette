@@ -41,7 +41,9 @@ struct SuperetteApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .onAppear {
                     installKeyHandler()
-                    // `open Superette.app --args -openFilm "<name>"`: starts on that film (for checking the app)
+                    // `open Superette.app --args -openFilm "<name>"`: starts on that film (for checking the app);
+                    // `-openView original` (or before) picks the view
+                    if let view = UserDefaults.standard.string(forKey: "openView").flatMap(ViewMode.init) { model.mode = view }
                     if let name = UserDefaults.standard.string(forKey: "openFilm") {
                         Task { @MainActor in
                             // once the library has found the film
