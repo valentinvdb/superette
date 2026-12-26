@@ -138,7 +138,7 @@ func exportPanel(_ model: FilmModel) {
     panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
     // AppKit pop-ups: SwiftUI's menus don't open in a save panel's accessory
     let options = ExportPanelOptions(model: model) {
-        // keep the file name in step with the format and rate
+        // keep the file name in step with the format
         guard let u = model.defaultExportURL() else { return }
         panel.nameFieldStringValue = u.lastPathComponent
     }

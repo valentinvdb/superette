@@ -180,7 +180,7 @@ if command == "export", planURL.lastPathComponent.hasSuffix(".film.json") {
         let rate = rateArg.flatMap(Double.init)
         let (segs, size, fps) = try await Exporter.segments(of: name, organiser: o)
         let files = FilmFiles(plan: f.plan)
-        let out = outArg.map { URL(fileURLWithPath: $0) } ?? files.output(fps: rate ?? fps, ext: preset.fileExtension, title: f.recipe.infoText("title"))
+        let out = outArg.map { URL(fileURLWithPath: $0) } ?? files.output(preset, title: f.recipe.infoText("title"))
         print("\(name): \(o.sequence(of: name).count) scenes from \(Set(o.sequence(of: name).map(\.film)).sorted().joined(separator: ", "))")
         let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
                                           info: FilmInfo(recipe: f.recipe, name: name)) { _, _ in }
@@ -210,8 +210,7 @@ do {
         guard let preset = ExportPreset(rawValue: presetArg ?? "highQuality") else { fail("unknown preset \(presetArg!)") }
         let rate = rateArg.flatMap(Double.init)
         if rateArg != nil, rate == nil || rate! < film.fps { fail("--rate needs a frame rate at least the film's (\(film.fps))") }
-        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(fps: rate ?? film.fps, ext: preset.fileExtension,
-                                                                                          title: Organiser.load(folder: film.files.folder).title(of: film.files.name))
+        let out = outArg.map { URL(fileURLWithPath: $0) } ?? film.files.output(preset, title: Organiser.load(folder: film.files.folder).title(of: film.files.name))
         try await export(film, out: out, range: range, preset: preset, rate: rate)
     case "thumbs":
         let dir = URL(fileURLWithPath: outArg ?? "thumbs")

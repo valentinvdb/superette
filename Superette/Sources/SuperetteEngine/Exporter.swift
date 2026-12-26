@@ -3,21 +3,31 @@ import Metal
 import VideoToolbox
 
 public enum ExportPreset: String, CaseIterable, Sendable {
-    /// HEVC 10-bit MP4: watching and keeping.
+    /// HEVC 10-bit MP4, no visible loss: the copy to keep.
     case highQuality
-    /// H.264 8-bit MP4: older devices and TVs.
+    /// H.264 8-bit MP4: sharing, plays everywhere.
     case compatible
-    /// HEVC 10-bit MP4 at a lower bitrate: sharing.
+    /// HEVC 10-bit MP4, about half of that: phones, messages, recent devices.
     case small
     /// ProRes 422 HQ MOV: further editing; large.
     case master
 
     public var title: String {
         switch self {
-        case .highQuality: "High quality (HEVC)"
-        case .compatible: "Compatible (H.264)"
-        case .small: "Small (HEVC, for sharing)"
-        case .master: "Master (ProRes 422 HQ)"
+        case .highQuality: "Archive (HEVC 10-bit, best to keep)"
+        case .compatible: "Sharing (H.264, plays everywhere)"
+        case .small: "Small (HEVC, recent devices)"
+        case .master: "Editing (ProRes 422 HQ, very large)"
+        }
+    }
+
+    /// The word in the exported file's name.
+    public var label: String {
+        switch self {
+        case .highQuality: "Archive"
+        case .compatible: "Sharing"
+        case .small: "Small"
+        case .master: "ProRes"
         }
     }
 
@@ -44,12 +54,15 @@ public enum ExportPreset: String, CaseIterable, Sendable {
         }
     }
 
-    /// bits per pixel per frame; about the size of the Python CRF 20 (HEVC) / CRF 18 (H.264) output
-    var bitsPerPixel: Double? {
+    /// Constant quality (0...1) instead of a bitrate: grainy film gets the data it needs, clean film
+    /// stays small. Measured against ProRes on five films (1700x1200, 18 fps; average Mbit/s, VMAF average
+    /// and worst film): archive 24, 99.8/99.8; sharing 8.4, 96.6/94.1; small 4.5, 91.7/86.5. At the same
+    /// sizes a fixed bitrate gave the worst films far less (small: 75.5/59.9).
+    var quality: Double? {
         switch self {
-        case .highQuality: 0.30
-        case .compatible: 0.45
-        case .small: 0.12
+        case .highQuality: 0.75
+        case .compatible: 0.65
+        case .small: 0.5
         case .master: nil
         }
     }
@@ -270,6 +283,7 @@ public enum Exporter {
         let tmp = partialURL(url)
         try? FileManager.default.removeItem(at: tmp)
         let writer = try AVAssetWriter(outputURL: tmp, fileType: preset.fileType)
+        writer.shouldOptimizeForNetworkUse = preset.fileType == .mp4  // plays while it downloads
         let w = size.0 & ~1, h = size.1 & ~1
         let rec709: [String: Any] = [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
@@ -282,10 +296,9 @@ public enum Exporter {
             AVVideoHeightKey: h,
             AVVideoColorPropertiesKey: rec709,
         ]
-        if let bpp = preset.bitsPerPixel, let profile = preset.profile {
+        if let quality = preset.quality, let profile = preset.profile {
             settings[AVVideoCompressionPropertiesKey] = [
-                // repeated frames cost next to nothing: the bitrate follows the film's own frames
-                AVVideoAverageBitRateKey: Int(Double(w * h) * fps * bpp),
+                AVVideoQualityKey: quality,
                 AVVideoProfileLevelKey: profile,
                 AVVideoExpectedSourceFrameRateKey: outFPS,
                 AVVideoMaxKeyFrameIntervalKey: Int((outFPS * 2).rounded()),

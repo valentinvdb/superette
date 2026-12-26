@@ -519,7 +519,7 @@ final class Library {
                     let recipe = organiser.films[files.name]?.recipe ?? Recipe()
                     let title = organiser.title(of: files.name)
                     let (segs, size, fps) = try await Exporter.segments(of: files.name, organiser: organiser)
-                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension, title: title)
+                    let out = files.output(preset, title: title)
                     let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
                                                       info: FilmInfo(recipe: recipe, name: title.isEmpty ? files.name : title)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }

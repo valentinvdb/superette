@@ -108,13 +108,11 @@ public struct FilmFiles: Sendable {
     public var folder: URL { plan.deletingLastPathComponent() }
     public var recipe: URL { folder.appendingPathComponent("\(name).recipe.json") }
 
-    /// `<name>_<rate>fps.<ext>`, as the former Python tool named its output (the rate is the
-    /// file's: the standard rate when frames are repeated to reach one).
+    /// `<name> (<format>).<ext>`, e.g. `Garden (Archive).mp4`: one file per format.
     /// `title`: the film's own name (the recipe's title), used instead of the scan's when set.
-    public func output(fps: Double, ext: String = "mp4", title: String? = nil, in folder: URL? = nil) -> URL {
-        let f = fps == fps.rounded() ? String(Int(fps)) : String(fps)
+    public func output(_ preset: ExportPreset, title: String? = nil, in folder: URL? = nil) -> URL {
         let base = title.map(Self.fileName).flatMap { $0.isEmpty ? nil : $0 } ?? name
-        return (folder ?? self.folder).appendingPathComponent("\(base)_\(f)fps.\(ext)")
+        return (folder ?? self.folder).appendingPathComponent("\(base) (\(preset.label)).\(preset.fileExtension)")
     }
 
     /// A title as a file name: no slashes or colons, no leading dot.
@@ -129,11 +127,12 @@ public struct FilmFiles: Sendable {
     public func latestOutput() -> (URL, Date)? {
         let fm = FileManager.default
         guard let all = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
-        let prefix = name + "_"
+        // "<name>_18fps.mp4": exports of earlier versions
+        let now = Set(ExportPreset.allCases.map { output($0).lastPathComponent }), prefix = name + "_"
         return all.compactMap { u -> (URL, Date)? in
             let n = u.lastPathComponent
-            guard n.hasPrefix(prefix), ["mp4", "mov"].contains(u.pathExtension.lowercased()), !n.contains(".partial."),
-                  n.dropFirst(prefix.count).range(of: #"^\d+(\.\d+)?fps\.[a-z0-9]+$"#, options: .regularExpression) != nil,
+            let old = n.hasPrefix(prefix) && n.dropFirst(prefix.count).range(of: #"^\d+(\.\d+)?fps\.(mp4|mov)$"#, options: .regularExpression) != nil
+            guard now.contains(n) || old,
                   let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
             return (u, d)
         }.max { $0.1 < $1.1 }

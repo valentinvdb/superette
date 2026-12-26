@@ -162,10 +162,12 @@ Grain is part of the film and is not removed. Sharpening (edge-aware, default of
 
 | Preset | Codec | Use |
 |---|---|---|
-| High quality (default) | HEVC 10-bit, MP4 | watching and keeping |
-| Compatible | H.264, MP4 | older devices and TVs |
-| Small | HEVC, lower bitrate | sharing |
-| Restored master (optional) | ProRes 422 HQ, MOV | further editing; large |
+| Archive (default) | HEVC 10-bit, MP4, quality 0.75 (about 24 Mbit/s) | keeping, no visible loss |
+| Sharing | H.264, MP4, quality 0.65 (about 8 Mbit/s) | plays everywhere |
+| Small | HEVC 10-bit, MP4, quality 0.5 (about 4.5 Mbit/s) | messages, recent devices |
+| Editing (optional) | ProRes 422 HQ, MOV (about 126 Mbit/s) | further editing; large |
+
+Constant quality, not a bitrate: at equal size the grainiest films keep far more (measured with VMAF against ProRes). Files are named `<title> (<format>)`.
 
 The preservation master is the original scan plus the restoration recipe, both kept; exports can always be regenerated.
 
@@ -182,7 +184,7 @@ The preservation master is the original scan plus the restoration recipe, both k
 - Write to a temporary file, verify (frame count, duration, decodes), then rename. A film is marked exported only after verification.
 - Each export records source identity, recipe hash, engine version and export settings.
 - Batch resumes per film after quitting or a crash.
-- One file per film, named like the scan; into a chosen folder; *Reveal in Finder*.
+- One file per film and format, named like the film; into a chosen folder; *Reveal in Finder*.
 
 ## 7. Restoration engine
 

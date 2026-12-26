@@ -504,8 +504,8 @@ public struct ScanFiles: Sendable {
     }
 
     /// The exported film, as the former Python tool named it: `<name>_18fps.mp4`.
-    public func output(fps: Double, ext: String = "mp4", title: String? = nil) -> URL {
-        FilmFiles(plan: plan).output(fps: fps, ext: ext, title: title)
+    public func output(_ preset: ExportPreset, title: String? = nil) -> URL {
+        FilmFiles(plan: plan).output(preset, title: title)
     }
     public func latestOutput() -> (URL, Date)? { FilmFiles(plan: plan).latestOutput() }
 

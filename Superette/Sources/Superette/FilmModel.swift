@@ -1254,9 +1254,8 @@ final class FilmModel {
 
     func defaultExportURL() -> URL? {
         guard let name = outputFilm, let planURL = outputPlanURL else { return nil }
-        let fps = name == openName ? self.fps : organiser().fps(of: name)
         let title = organiser().title(of: name)
-        return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension, title: title)
+        return FilmFiles(plan: planURL).output(exportPreset, title: title)
     }
 
     private var outputPlanURL: URL? {

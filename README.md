@@ -42,7 +42,7 @@ Everything you change in the app is kept in a recipe next to the film's other fi
 
 | key | |
 |---|---|
-| `fps` | speed the film was shot at (changes the output name, e.g. `_24fps.mp4`) |
+| `fps` | speed the film was shot at |
 | `look` | colour settings for every scene of the film; scene settings add to it |
 | `stability` | shake removal for the whole film: `off`, `light`, `normal` (default), `strong` |
 | `framing` | how much of the picture is kept, for the whole scan: wide (the default, left out of the file: all of its width, with the film's sides and the sprocket hole), `normal` (about 91% of the picture) or `tight` (about 88%) |
@@ -107,7 +107,18 @@ Compare with *Before* (`B`: same framing, colour corrections off) and *Scan* (`�
 
 ### Export
 
-*Export* in the toolbar (`⌘E`) exports the film on screen: *High quality* (HEVC 10-bit, the default), *Compatible* (H.264), *Small* (HEVC at about a third of the size) or *Master* (ProRes 422 HQ), all tagged Rec.709; at the film's speed, or at 24, 25 or 30 fps by repeating frames. The title bar and the library say whether a film is exported, or was changed since. Each export leaves `<name>.export.json` next to the plan, with a fingerprint of the recipe, so *Changed since export* means the result would really be different.
+*Export* in the toolbar (`⌘E`) exports the film on screen: in one of four formats, all tagged Rec.709, at the film's speed, or at 24, 25 or 30 fps by repeating frames. The format is in the file's name (`Garden (Archive).mp4`).
+
+| Format | For | Per minute of film |
+|---|---|---|
+| *Archive* (HEVC 10-bit, the default) | keeping: no visible loss | about 180 MB |
+| *Sharing* (H.264) | plays on practically everything | about 65 MB |
+| *Small* (HEVC 10-bit) | messages; phones, computers and TVs of the last years | about 35 MB |
+| *Editing* (ProRes 422 HQ) | further work in an editor | about 950 MB |
+
+They aim for constant quality, so grainy film takes more space than clean film. Keep the scan and the film's recipe too: any of these can be made again from them.
+
+ The title bar and the library say whether a film is exported, or was changed since. Each export leaves `<name>.export.json` next to the plan, with a fingerprint of the recipe, so *Changed since export* means the result would really be different.
 
 ### Keyboard
 
