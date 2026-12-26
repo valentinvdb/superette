@@ -57,13 +57,25 @@ struct FramingTests {
     @Test func recipeKeepsOnlyOtherFramings() throws {
         var r = Recipe()
         let plain = r.contentHash
-        r.framingMode = .wide
-        #expect(r.framing == "wide")
+        #expect(r.framingMode == .wide)  // the default
+        r.framingMode = .normal
+        #expect(r.framing == "normal")
         #expect(r.contentHash != plain)  // an export made before is out of date
         let back = try JSONDecoder().decode(Recipe.self, from: JSONEncoder().encode(r))
-        #expect(back.framingMode == .wide)
-        r.framingMode = .normal
+        #expect(back.framingMode == .normal)
+        r.framingMode = .wide
         #expect(r.framing == nil && r.contentHash == plain)
+        r.framing = "wide"  // as written when normal was the default
+        #expect(r.contentHash == plain && r.normalized() == Recipe())
+    }
+
+    /// Exports made when normal was the default: still up to date only for films that are normal now.
+    @Test func exportsFromBeforeWideWasTheDefault() {
+        let before = "44136fa355b3678a1146ad16"  // of an empty recipe then
+        var r = Recipe()
+        #expect(r.contentHash != before)
+        r.framingMode = .normal
+        #expect(r.contentHash == before)
     }
 }
 

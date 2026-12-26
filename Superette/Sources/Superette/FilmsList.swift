@@ -50,14 +50,19 @@ struct FilmsList: View {
         }
     }
 
-    /// The lines of the table: each film, and the scenes of open drawers.
+    /// The lines of the table: the years, each film, and the scenes of open drawers.
     var rows: [SidebarRow] {
         let o = model.organiser()
         var out: [SidebarRow] = []
-        for it in library.shown {
-            out.append(.film(it.name))
-            guard expanded.contains(it.name) else { continue }
-            for s in o.sequence(of: it.name) { out.append(.scene(s, home: it.name, number: model.sceneNumber(s))) }
+        let years = model.filmsByYear
+        for (year, films) in years {
+            // no headings when no film has a year
+            if years.count > 1 || year != nil { out.append(.year(year, films: films.count)) }
+            for it in films {
+                out.append(.film(it.name))
+                guard expanded.contains(it.name) else { continue }
+                for s in o.sequence(of: it.name) { out.append(.scene(s, home: it.name, number: model.sceneNumber(s))) }
+            }
         }
         return out
     }
@@ -85,11 +90,12 @@ struct FilmsList: View {
     func menu(for row: SidebarRow, selection: Set<SidebarSelection>) -> [MenuEntry] {
         let others = { (film: String) in library.items.filter { $0.outline != nil && $0.name != film } }
         switch row {
+        case .year: return []
         case .scene(let s, let film, _):
             let o = model.organiser()
             let seq = o.sequence(of: film)
             // the selected rows, in the list's order, with the film each is listed in
-            var picked = library.shown.flatMap { it in o.sequence(of: it.name).map { ($0, it.name) } }
+            var picked = model.filmsByYear.flatMap(\.films).flatMap { it in o.sequence(of: it.name).map { ($0, it.name) } }
                 .filter { selection.contains(.scene($0.0, in: $0.1)) }
             if picked.isEmpty { picked = [(s, film)] }
             var scenes: [SceneID] = []

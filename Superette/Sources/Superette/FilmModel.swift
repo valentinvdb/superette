@@ -106,6 +106,7 @@ final class FilmModel {
                 }
                 requestFrame()
                 refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
+                if f.plan.framing ?? Framing.normal.rawValue != recipe.framingMode.rawValue { scheduleReplan() }
                 if playAfterOpen {
                     playAfterOpen = false
                     play()
@@ -242,7 +243,7 @@ final class FilmModel {
         guard let here = currentScene else { return }
         let o = organiser()
         var all: [SceneID] = []
-        for it in library.shown { all += o.sequence(of: it.name) }
+        for it in filmsByYear.flatMap(\.films) { all += o.sequence(of: it.name) }
         if !all.contains(here) { all = o.sequence(of: outputFilm ?? o.owner(of: here)) + all }
         guard let i = all.firstIndex(of: here) else { return }
         for d in 1 ..< max(all.count, 1) {
@@ -264,6 +265,14 @@ final class FilmModel {
         let seq = o.sequence(of: outputFilm ?? o.owner(of: here))
         guard let i = seq.firstIndex(of: here), seq.indices.contains(i + d) else { return }
         open(scene: seq[i + d])
+    }
+
+    /// The films listed, by year (nil: no year known, last), in the order of their names.
+    var filmsByYear: [(year: Int?, films: [Library.Item])] {
+        let o = organiser()
+        return Dictionary(grouping: library.shown) { o.year(of: $0.name) }
+            .sorted { ($0.key ?? .max) < ($1.key ?? .max) }
+            .map { (year: $0.key, films: $0.value) }
     }
 
     // MARK: scenes in films

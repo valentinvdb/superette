@@ -217,6 +217,25 @@ public struct Organiser: Sendable {
         return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
+    // MARK: years
+
+    /// The year film `x` is listed under: the one in its info, else one its title or its name starts with;
+    /// for a film made of scenes also the year of the scans they come from, when it is the same for all.
+    public func year(of x: String) -> Int? {
+        let r = films[x]?.recipe
+        for text in [r?.infoText("year") ?? "", r?.infoText("title") ?? "", x] { if let y = Self.year(startOf: text) { return y } }
+        guard films[x]?.isCollection == true else { return nil }
+        let years = Set(sequence(of: x).map(\.film).filter { $0 != x && films[$0]?.isCollection == false }.map(year))
+        return years.count == 1 ? years.first! : nil
+    }
+
+    /// 1989 for "1989", "1989-04-12 Birthday" or "1989_-_Birthday"; nil for "Clip 12", "19890" or "1024x768".
+    static func year(startOf text: String) -> Int? {
+        let digits = text.prefix { $0.isASCII && $0.isNumber }
+        guard digits.count == 4, let y = Int(digits), (1900 ..< 2100).contains(y) else { return nil }
+        return y
+    }
+
     // MARK: changes
 
     /// Recipes after a change, by film name (only those that changed).

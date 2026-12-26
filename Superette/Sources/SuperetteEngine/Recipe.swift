@@ -118,7 +118,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
 /// trimmed (or filled by repeating the edge pixels), and a margin keeps the film's dark border out.
 public enum Framing: String, CaseIterable, Sendable {
     /// The whole width of the film's picture, with its ragged dark sides and the sprocket hole where the picture
-    /// goes on above and below it, and about 97% of its height.
+    /// goes on above and below it, and about 97% of its height. The default.
     case wide
     /// About 91%: edges filled in about 2% of the frames.
     case normal
@@ -163,7 +163,7 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var fps: Double?
     public var look: Overrides?
     public var stability: String?
-    /// How much of the picture is kept: "wide" or "tight" (nil: normal), for the whole scan.
+    /// How much of the picture is kept: "normal" or "tight" (nil: wide), for the whole scan.
     public var framing: String?
     public var cuts: Cuts?
     public var scenes: [String: Overrides]?
@@ -182,10 +182,10 @@ public struct Recipe: Codable, Sendable, Equatable {
     /// The film has been looked through (a mark for the user; it changes nothing in the film).
     public var reviewed: Bool?
 
-    /// `framing` as a value (unknown ones count as normal).
+    /// `framing` as a value (unknown ones count as wide).
     public var framingMode: Framing {
-        get { framing.flatMap(Framing.init) ?? .normal }
-        set { framing = newValue == .normal ? nil : newValue.rawValue }
+        get { framing.flatMap(Framing.init) ?? .wide }
+        set { framing = newValue == .wide ? nil : newValue.rawValue }
     }
 
     public init() {}
@@ -243,7 +243,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.give?.isEmpty == true { r.give = nil }
         if r.names?.isEmpty == true { r.names = nil }
         if r.reviewed == false { r.reviewed = nil }
-        if r.framing == Framing.normal.rawValue { r.framing = nil }
+        if r.framing == Framing.wide.rawValue { r.framing = nil }
         return r
     }
 
@@ -258,6 +258,9 @@ public struct Recipe: Codable, Sendable, Equatable {
     private func hash(keepingDismissals: Bool) -> String {
         var r = normalized()
         r.reviewed = nil
+        // normal was the default once and wide was written out: hashed that way still, so that
+        // films exported before count as changed when their framing is another one now
+        r.framing = framingMode == .normal ? nil : framingMode.rawValue
         if !keepingDismissals { r.dismiss = nil }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]

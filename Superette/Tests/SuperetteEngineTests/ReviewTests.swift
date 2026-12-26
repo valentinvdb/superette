@@ -5,15 +5,19 @@ import Testing
 
 struct ReviewTests {
     func oldHash(_ r: Recipe) -> String {
-        // contentHash as it was before review marks existed
+        // contentHash as it was before review marks existed, when a normal framing wasn't written out
+        var r = r.normalized()
+        #expect(r.framing == "normal")
+        r.framing = nil
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
-        let data = (try? enc.encode(r.normalized())) ?? Data()
+        let data = (try? enc.encode(r)) ?? Data()
         return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     @Test func earlierExportRecordsStillMatch() {
         var r = Recipe()
+        r.framingMode = .normal
         r.stability = "light"
         r.dismiss = ["120": ["shake"]]
         #expect(r.legacyContentHash == oldHash(r))

@@ -233,7 +233,7 @@ final class Library {
         }
         items = new.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         reorganise()
-        // left over from a framing change that wasn't finished (the app quit)
+        // plans made with another framing: an older default, or a change that wasn't finished (the app quit)
         for it in items where it.outline?.framingChanged == true { replan(it.files) }
         startQueue()
         startThumbnails()
@@ -257,7 +257,7 @@ final class Library {
             it.record = rec
         } else if let (_, o) = files.latestOutput() {  // exported by the former Python tool: compare dates
             let r = (try? fm.attributesOfItem(atPath: files.recipe.path))?[.modificationDate] as? Date
-            it.olderExportChanged = r.map { $0 > o } == true
+            it.olderExportChanged = r.map { $0 > o } == true || recipe.framingMode != .normal  // it knew no other framing
         }
         return it
     }
