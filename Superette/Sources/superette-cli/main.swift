@@ -152,7 +152,11 @@ if command == "analyse" || command == "plan" {
                     print(String(format: "  %3.0f%%  %@", f * 100, what), terminator: "\r"); fflush(stdout)
                 }
             }
-            let flagged = plan.scenes.filter { !$0.flags.isEmpty }.count
+            let recipe = (try? Recipe.load(files.recipe)) ?? Recipe()
+            let flagged = plan.scenes.indices.filter { k in
+                let seen = recipe.dismissed(inScene: k, of: plan)
+                return plan.scenes[k].flags.contains { !seen.contains($0.code) }
+            }.count
             print(String(format: "\n%d scenes (%d flagged for review), output %dx%d, trim %d/%d/%d/%d; %.1f s",
                          plan.scenes.count, flagged, plan.outputWidth, plan.outputHeight,
                          plan.trim.left, plan.trim.right, plan.trim.top, plan.trim.bottom, Date().timeIntervalSince(t0)))

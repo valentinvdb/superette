@@ -423,13 +423,10 @@ public enum Exporter {
         guard let fx = o.films[x], let first = seq.first.flatMap({ o.films[$0.film] }) else { throw EngineError("\(x): no scenes to export") }
         var loaded: [String: (FilmPlan, Renderer, FrameSource, [Bool])] = [:]
         var segs: [ExportSegment] = []
+        // the scene's name, else its place in the film, as in the app
         let label = { (s: SceneID) -> String in
-            let k = (o.films[s.film]?.index(of: s.start) ?? 0)
-            if let f = o.films[s.film], case let n = f.recipe.name(of: f.range(k)), !n.isEmpty { return n }
-            let film = o.films[s.film]?.recipe.infoText("title") ?? ""
-            // a part of one scan (a film split from it): its scenes need no "from"
-            let oneScan = fx.isCollection && Set(seq.map(\.film)).count == 1
-            return s.film == x || oneScan ? "Scene \(k + 1)" : "Scene \(k + 1), \(film.isEmpty ? s.film : film)"
+            if let f = o.films[s.film], let k = f.index(of: s.start), case let n = f.recipe.name(of: f.range(k)), !n.isEmpty { return n }
+            return "Scene \((seq.firstIndex(of: s) ?? 0) + 1)"
         }
         for s in seq {
             guard let f = o.films[s.film], let k = f.index(of: s.start) else { continue }

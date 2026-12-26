@@ -40,6 +40,8 @@ Film status: `Analysing…` → `Ready` (with a count of flagged scenes) → `Ex
 
 ## 3. Interface
 
+*Redesigned 2026-12-26; the README describes the app as it is. Since the plan below: films only in the library, scenes in a filmstrip under the picture, two inspector modes (Review and Restore), and the keys `S` split, `⇧S` merge, `R` reviewed, `X` exclude, `F` picture only.*
+
 One window, three columns; both sidebars collapsible so the picture stays the focus. No modal dialogs in the normal flow.
 
 ```

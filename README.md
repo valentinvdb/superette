@@ -13,7 +13,7 @@ It cleans up Super 8 scans (e.g. 20 fps MP4s from a frame-by-frame scanner):
 
 ## Blank film left out
 
-Where reels were taped together the scan has a few frames of blank film (white or flat grey after colour correction, sometimes with the tape visible), and films often end in leader. These frames are found automatically and left out of the film: nearly uniform, bright frames without the colour grain that even very flat real footage (night, haze, sky) has, plus washed-out or fogged frames right next to them. On the 14 films analysed so far this leaves out 368 frames in 22 places, 140 of them in one film made of several taped reels. They stay in the scene list, struck through, and can be brought back.
+Where reels were taped together the scan has a few frames of blank film (white or flat grey after colour correction, sometimes with the tape visible), and films often end in leader. These frames are found automatically and left out of the film: nearly uniform, bright frames without the colour grain that even very flat real footage (night, haze, sky) has, plus washed-out or fogged frames right next to them. On the 14 films analysed so far this leaves out 368 frames in 22 places, 140 of them in one film made of several taped reels. They stay in the filmstrip, dimmed, and can be brought back.
 
 A cut between two pictures of the same shot (the camera stopped and started again on it, often with a few overexposed frames) is dropped, and slivers of a few frames join the neighbouring scene. On the 14 films this drops about a third of the cuts between scenes. Split a scene again to restore one.
 
@@ -64,9 +64,69 @@ Superette/scripts/make-app.sh              # builds Superette/build/Superette.ap
 open Superette/build/Superette.app         # then choose your scans folder (or open a single scan)
 ```
 
-The left column is the library: every scan in the chosen folder and its subfolders, with a picture and its state (waiting, analysing, number of scenes to review, exported, changed since export) and filters for *All*, *To review* and *Not exported*. A grey row above each year's films shows the year: the one in the film's info, else the one its title or file name starts with; films without one come last. Click the row to hide or show that year's films. Each analysed film has a blue dot until you mark it reviewed (`⇧⌘R` or its right-click menu), then a green tick; *To review* lists the films still to look through. Scans added to the folder (or removed) show up by themselves while the app is open, once a copy has finished; new films are analysed in the background, one at a time (it can be paused); *Export N Films* exports every analysed film that isn't exported yet or was changed since, next to its plan as `<name>_18fps.mp4`, each one checked before it counts as exported. *File ▸ Look for New Scans* picks up films added to the folder. `N` goes to the next flagged scene, then on to the next film that has one; a flag can be dismissed once you've looked, or `C` marks the scene checked, dismissing all its flags (again: flagged again; also in the list's right-click menu, for several scenes at once). Review marks are kept in the recipe (`reviewed`, `dismiss`) but don't count as changes to the film: an exported film stays exported. `⌘Z`/`⇧⌘Z` undo and redo edits (a slider drag is one step); `⌥⌘C`/`⌥⌘V` copy one scene's settings to another. Each film in the list opens like a drawer onto its scenes. Scenes keep the number they have in their own scan wherever they are moved; double-click one (or press Return, or *Rename Scene…*) to name it, right in the list: Return keeps the name, Escape leaves it as it was. Exports get a chapter per scene, titled with its name (or "Scene 3"), so QuickTime and most players can jump between scenes. The bar under the picture shows the film as it plays and is exported: its scenes in their order, as numbered segments, scenes from other scans included (their numbers in italics; clicking one opens its scan there), and the time beside it is the film's, without the left-out scenes. Double-click a film (or *Rename…* in its menu) to give it its own name the same way: the list shows it, and the export carries it as its title and file name (`<name>_18fps.mp4`). Drag a scene (by its grey handle, or anywhere on it) to put it elsewhere in its film, the other scenes making room as it moves, or onto another film (or one of its scenes) to move it there; `⌘`-click (or `⇧`-click) several scenes to drag or move them together, in the order they are listed; a scene's menu also has *Move Up/Down*, *Move to Film* and *Back to* its own film, and a film's menu *Add All Scenes to Film* to merge two films. A film can also be made of scenes alone, with no scan of its own: *Split Film Here* in a scene's menu moves it and every scene after it into a new film ("<film> (part 2)"; again further on for a third part), *New Film from Scene(s)* or *Move to Film → New Film…* move the selected scenes into a new one ("Untitled film"), and the new film's name is ready to type. Such a film is kept in `<name>.film.json` next to the scans' files (title, order, review mark; the scans' recipes say which of their scenes it has), exports like any other (also `superette-cli export "<name>.film.json"`), and *Delete Film* sends its scenes back to their scans and its file to the Trash. A scene can also be in two films at once: *Copy to Film* (or `⌥`-drag) puts a copy in another film, or in a new one, while the scene stays where it is. The copy is marked with a double-square icon and "copy". It is the same scene, so its name, colour, steadiness and leaving out are shared by both films. *Remove Copy from This Film* takes the copy away and leaves the scene. Moving the copy moves only the copy. Opening a scene from a film's list plays that film, so a copy plays and exports with the film it is copied into. Copies are kept in the film's `order` (`"copy": true`). A scene keeps its own colour and steadiness wherever it goes; scenes from a scan of another size fill the picture. Playback, `↑`/`↓` and the export follow the film's order. This is kept in the recipes (`order`, `give`). `G` (or the grid button) shows the film's scenes as a contact sheet, to spot one that doesn't match the others; scenes can be dragged there too. Each export leaves `<name>.export.json` next to the plan (file, format, rate, frames, a fingerprint of the recipe), so *Changed since export* means the recipe really changed; a notification says when a batch export is done.
+The window has three columns: the library, the film (picture, playback, filmstrip) and the inspector. Both side columns can be resized and hidden, and `F` shows only the picture (its controls appear when the mouse moves; `F` or Esc goes back). *Review* and *Restore*, in the toolbar (`⌘1`, `⌘2`), change what the inspector shows; the film stays where it is.
 
-In the app: the scene list has a thumbnail per scene (updated as you adjust colour); blank film is left out of playback and export (its scenes are struck through), and any scene can be left out or brought back with `X`, `⌫` in the list or its right-click menu (several at once too); a left-out scene keeps its place, number and name, so bringing it back is one key, play at the film's speed, scrub, step through scenes (`↑/↓`, `N` next flagged), compare with `B` (colour off) and `⇧B` (the scan, with thin lines where it is cropped), adjust colour per scene or for the whole film with live sliders (in the inspector's *Adjust* groups, in the style of Photos: *This Scene* or *All Scenes*, drag a bar sideways to change it, double-click it or the group's arrow or *AUTO* to go back to automatic): *Light* has Brilliance, Exposure, Highlights, Shadows, Brightness, Contrast and Black Point, *Colour* has Saturation, Warmth and Tint, and *Curves* has a tone curve for all channels and one each for red, green and blue (click the curve to add a point, drag it, double-click to remove it). These are kept in the recipe as `brilliance`, `highlights`, `shadows`, `brightness`, `black_point` and `curves`, which only the app reads; set each scene's steadiness (off, light, normal, strong), choose how much of the picture the film keeps (*Framing*: *Wide*, the default, shows the whole width with the film's rough black sides and the sprocket hole, *Normal* hides them, *Tight* crops a little more), split a scene at the current frame (`K`) or join it with the previous one (`⇧K`; in the list's right-click menu also *Join with Next Scene*, and *Join N Scenes into One* for several selected scenes next to each other), set the speed, and export, checked before it's renamed: *High quality* (HEVC 10-bit, the default), *Compatible* (H.264), *Small* (HEVC at about a third of the size, for sharing) or *Master* (ProRes 422 HQ), all tagged Rec.709 and carrying the film's title, year and description (with the place) from the inspector's *Film* section; at the film's speed or at 24, 25 or 30 fps by repeating frames (same speed and duration, for players and TVs that handle 18 fps badly). Adjustments are saved to `processed/<name>.recipe.json` as you go. After each change the plan is rebuilt from the kept analysis in the background (a fraction of a second), so flags, stabilization and deflicker follow your edits; this needs the film to be opened from its scan.
+### The library
+
+Every scan in the chosen folder and its subfolders, grouped by year (click a year to close it). The year is the one in the film's details, else the one its title or file name starts with. Titles are made readable from the file names (`1986-06_Garden_pt2` is "Garden · Part 2", June 1986); the file keeps its name. Double-click a film to give it a title of its own, which its export carries too. Search by title, place, year or description, or filter by *To review* and *Not exported*.
+
+- Amber flag: scenes to review. Blue dot: no flags left, but the film isn't marked as reviewed. Tick: reviewed.
+- Scans added to the folder show up by themselves once copied (*File ▸ Look for New Scans* checks at once), and are analysed in the background, one at a time; this can be paused.
+- *Export all*, under the list, exports every film that isn't exported yet or was changed since, each one checked before it counts as exported.
+
+### The filmstrip
+
+The film as it plays and is exported: its scenes in order, about as wide as they are long, numbered by their place in the film. Drag along the track above them to move through the film.
+
+- **Select**: click a scene; `⌘`- or `⇧`-click for several. Double-click to name one. Names become the chapters of the exported file.
+- **Reorder**: drag scenes within the strip, or use `⌥⌘←`/`⌥⌘→`.
+- **Move or copy to another film**: drag scenes onto it in the library (with `⌥` to copy), or use the right-click menu. *New Film* and *Split Film Here* start a new film, which has no scan of its own: it is kept in `<name>.film.json`, exports like any other, and *Delete Film* sends its scenes back to their scans. A copy is the same scene in two films, so its name, colour and steadiness are shared.
+- **Exclude**: `X` or `⌫`. The scene is dimmed, not played or exported, and can be brought back. Blank film found by the analysis starts out excluded.
+- **Contact sheet** (`G`): all scenes in a grid, to spot one that doesn't match the others.
+
+When the next scene comes from another scan, playback stops briefly while that scan opens.
+
+### Review
+
+What was flagged in the scene, with *Mark Reviewed* (`R`) and *Next Flagged* (`N`, which goes on to the next film). *Include in film*, *Split* at the current frame (`S`) and *Merge with Previous* (`⇧S`), or merge several picked scenes that are next to each other in the scan. For the whole film: *Film reviewed* (`⇧⌘R`), the speed it was shot at, and its title, year, place and description, which are written into the exported file. A film opens in Review the first time. Review marks don't count as changes: an exported film stays exported.
+
+### Restore
+
+*Auto restore* is the automatic correction; adjustments add to it, for *This Scene* or for *All Scenes*. Exposure, Contrast, Saturation and Warmth are always there. Under *Advanced*:
+
+- *Light*: Brilliance, Highlights, Shadows, Brightness, Black Point.
+- *Colour*: Tint, and how strong the automatic correction is.
+- *Curves*: one for all channels and one each for red, green and blue (click to add a point, drag it, double-click to remove it).
+- *Steadiness* of the scene: off, light, normal, strong.
+
+*Framing* is for the whole film: *Wide*, the default, shows the full width with the film's rough black sides and the sprocket hole; *Normal* hides them; *Tight* crops a little more. Each adjustment has a slider, a number to type and, once changed, an arrow back to automatic. *Copy* copies a scene's adjustments (`⌥⌘C`, `⌥⌘V`) or applies them to all scenes.
+
+Compare with *Before* (`B`: same framing, colour corrections off) and *Scan* (`⇧B`: the untouched scan, with thin lines where it is cropped).
+
+### Export
+
+*Export* in the toolbar (`⌘E`) exports the film on screen: *High quality* (HEVC 10-bit, the default), *Compatible* (H.264), *Small* (HEVC at about a third of the size) or *Master* (ProRes 422 HQ), all tagged Rec.709; at the film's speed, or at 24, 25 or 30 fps by repeating frames. The title bar and the library say whether a film is exported, or was changed since. Each export leaves `<name>.export.json` next to the plan, with a fingerprint of the recipe, so *Changed since export* means the result would really be different.
+
+### Keyboard
+
+| key | |
+|---|---|
+| `Space` | play, pause |
+| `←` `→` | previous, next frame |
+| `↑` `↓` | previous, next scene |
+| `N` | next flagged scene |
+| `R` / `⇧⌘R` | mark the scene / the film as reviewed (again: undo it) |
+| `S` / `⇧S` | split at the playhead / merge with the previous scene (`K`, `⇧K` still work) |
+| `X` or `⌫` | exclude or include |
+| `⌥⌘←` `⌥⌘→` | move the scene earlier, later |
+| `B` / `⇧B` | before / untouched scan |
+| `F` | only the picture |
+| `G` `L` `Z` | contact sheet, loop the scene, 100% |
+| `⌘Z` / `⇧⌘Z` | undo, redo (a slider drag is one step) |
+
+Everything is saved as you go, in the recipes (`order` and `give` hold the scene order and the scenes moved between films). After each change the plan is rebuilt from the kept analysis in a fraction of a second, so flags, steadiness and deflicker follow your edits; this needs the film to be opened from its scan.
+
+### Command line
 
 ```bash
 cd Superette

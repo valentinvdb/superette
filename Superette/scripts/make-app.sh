@@ -6,7 +6,10 @@ swift build -c release --product Superette
 APP=build/Superette.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/Superette "$APP/Contents/MacOS/Superette"
+# SwiftPM marks the app as built for the oldest macOS it runs on, which gives it that system's
+# look; mark it with the SDK it is really built with (it still runs on macOS 15)
+vtool -set-build-version macos 15.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+  -output "$APP/Contents/MacOS/Superette" .build/release/Superette
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

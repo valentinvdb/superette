@@ -12,10 +12,12 @@ struct ViewerView: NSViewRepresentable {
     func makeNSView(context: Context) -> MTKView {
         let v = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         v.colorPixelFormat = .bgra8Unorm
-        v.clearColor = MTLClearColor(red: Color.panelGrey, green: Color.panelGrey, blue: Color.panelGrey, alpha: 1)
+        v.clearColor = MTLClearColor(red: Color.surroundGrey, green: Color.surroundGrey, blue: Color.surroundGrey, alpha: 1)
         v.enableSetNeedsDisplay = true
         v.isPaused = true
         v.framebufferOnly = true
+        v.layerContentsPlacement = .scaleProportionallyToFit  // never stretched, even while resizing
+        v.layer?.backgroundColor = CGColor(gray: Color.surroundGrey, alpha: 1)
         // exports are tagged Rec.709: show the picture the same way
         (v.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.itur_709)
         v.delegate = context.coordinator
@@ -34,7 +36,10 @@ struct ViewerView: NSViewRepresentable {
 
         init(model: FilmModel) { self.model = model }
 
-        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        /// Draw again at the new size (until then the old picture is stretched to it).
+        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            DispatchQueue.main.async { view.needsDisplay = true }
+        }
 
         nonisolated func draw(in view: MTKView) {
             MainActor.assumeIsolated { render(view) }

@@ -282,15 +282,10 @@ public enum PlanBuilder {
         var base = rec.look ?? Overrides()
         if let st = rec.stability { base.stability = st }
         var settings = [Overrides](repeating: base, count: starts.count)
-        var dismissed = [Set<String>](repeating: [], count: starts.count)
         for (key, o) in rec.scenes ?? [:] {
             guard let f = Int(key), f >= 0, f < n else { continue }
             let k = sceneIndex(f)
             settings[k] = settings[k].merged(with: o)
-        }
-        for (key, codes) in rec.dismiss ?? [:] {
-            guard let f = Int(key), f >= 0, f < n else { continue }
-            dismissed[sceneIndex(f)].formUnion(codes)
         }
 
         // colour per scene (in parallel), skipping a couple of frames at each end (flash frames)
@@ -370,7 +365,8 @@ public enum PlanBuilder {
                 if m.sprocketLost > 0.5 { f.append("film_registration") }
                 if m.spikes >= 2 { f.append("damaged_frames") }
             }
-            let flags = f.filter { !dismissed[k].contains($0) }.map { FilmPlan.Flag(code: $0, text: flagText[$0]!) }
+            // all of them, dismissed or not: the recipe says which were looked at, and they can be flagged again
+            let flags = f.map { FilmPlan.Flag(code: $0, text: flagText[$0]!) }
             scenes.append(FilmPlan.Scene(start: a, autoLUT: autoLUTs[k], flags: flags))
         }
 

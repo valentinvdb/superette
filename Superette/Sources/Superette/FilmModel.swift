@@ -25,7 +25,10 @@ final class FilmModel {
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
 
     var frame = 0 {
-        didSet { if !isPlaying, frame != oldValue { requestFrame() } }
+        didSet {
+            updateScene()
+            if !isPlaying, frame != oldValue { requestFrame() }
+        }
     }
     var mode: ViewMode = .restored {
         didSet { redraw() }
@@ -64,8 +67,13 @@ final class FilmModel {
     var canReplan: Bool { _ = planVersion; return film?.canReplan ?? false }
     var frames: Int { plan?.frames ?? 0 }
     var fps: Double { recipe.fps ?? plan?.fps ?? 18 }
-    var scene: Int { plan?.scene(of: frame) ?? 0 }
-    var title: String { film?.files.name ?? "Superette" }
+    /// The scene on screen. Kept apart from `frame`, so that views about the scene don't redraw at every frame.
+    private(set) var scene = 0
+
+    private func updateScene() {
+        let k = film?.plan.scene(of: frame) ?? 0
+        if k != scene { scene = k }
+    }
 
     // MARK: opening
 
@@ -99,11 +107,13 @@ final class FilmModel {
                 shown = nil
                 thumbnails = [:]
                 staleThumbs = []  // the last film's scene numbers mean nothing here
+                clearStrip()
                 frame = min(frame, f.plan.frames - 1)
                 if let s = pendingStart {
                     pendingStart = nil
                     frame = min(max(s, 0), f.plan.frames - 1)
                 }
+                updateScene()
                 requestFrame()
                 refreshThumbnails(Array(f.plan.scenes.indices), delay: .zero)
                 if f.plan.framing ?? Framing.normal.rawValue != recipe.framingMode.rawValue { scheduleReplan() }
@@ -183,11 +193,13 @@ final class FilmModel {
                     self.error = error.localizedDescription
                     return
                 }
+                updateScene()
                 planVersion += 1
                 refreshLibrary()
                 if scenesChanged {
                     thumbnails = [:]
                     staleThumbs = []
+                    clearStrip()
                     refreshThumbnails(Array(p.scenes.indices), delay: .zero)
                 }
                 redraw()
@@ -415,7 +427,7 @@ final class FilmModel {
         commit(new.changes(from: old), old: old)
     }
 
-    private func commit(_ changes: [String: Recipe], old: Organiser) {
+    func commit(_ changes: [String: Recipe], old: Organiser) {
         guard !changes.isEmpty else { return }
         var before: [String: Recipe] = [:]
         for name in changes.keys { before[name] = name == openName ? committed : old.films[name]?.recipe }
@@ -465,8 +477,18 @@ final class FilmModel {
     /// A film the list should start renaming (a new one); the list clears it.
     var renameRequest: String?
 
-    /// The row whose name is being typed in the list (it hides its own meanwhile).
-    var editingName: SidebarSelection?
+    /// Review (what is wrong, what stays in the film) or Restore (how it looks): what the inspector shows.
+    var workMode = WorkMode(rawValue: UserDefaults.standard.string(forKey: "workMode") ?? "") ?? .restore {
+        didSet { UserDefaults.standard.set(workMode.rawValue, forKey: "workMode") }
+    }
+    /// Only the picture, without the panels around it.
+    var focusMode = false
+    /// The scenes picked in the filmstrip (⌘- and ⇧-click), see `picked`.
+    var selection = Set<SceneID>()
+    /// The scenes being dragged, and the film they were listed in.
+    @ObservationIgnored var dragged: (scenes: [SceneID], from: String)?
+    /// The scene whose name is being typed in the filmstrip.
+    var renamingScene: SceneID?
 
     /// Makes a new film titled `title` and moves `scenes` into it, in this order.
     /// Its file goes next to the first scene's scan's files.
@@ -531,7 +553,7 @@ final class FilmModel {
     }
 
     /// The scene's frames in its own scan, and that scan's recipe.
-    private func sceneRange(_ s: SceneID) -> (Range<Int>, Recipe)? {
+    func sceneRange(_ s: SceneID) -> (Range<Int>, Recipe)? {
         if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) {
             return (plan.range(ofScene: k), recipe)
         }
@@ -539,8 +561,9 @@ final class FilmModel {
         return nil
     }
 
-    /// The scene's number in its own scan: it stays the same wherever the scene is moved.
+    /// The scene's number: its place in the film on screen, or in its own scan when it isn't in that film.
     func sceneNumber(_ s: SceneID) -> Int {
+        if let k = filmScenes.firstIndex(of: s) { return k + 1 }
         if s.film == openName, let plan, let k = plan.scenes.firstIndex(where: { $0.start == s.start }) { return k + 1 }
         return (organiser().films[s.film]?.index(of: s.start)).map { $0 + 1 } ?? 0
     }
@@ -1020,7 +1043,45 @@ final class FilmModel {
                     return try? film.renderer.thumbnail(source: pb, frame: i)
                 }.value
                 if let img { thumbnails[k] = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height)) }
+                stripDone = stripDone.filter { !r.contains($0) }  // its colour changed there too
             }
+            if !Task.isCancelled { renderStrip() }
+        }
+    }
+
+    // MARK: filmstrip pictures
+
+    /// Frames of the open scan shown in the filmstrip, where a scene is wide enough for several.
+    private(set) var stripFrames: [Int: NSImage] = [:]
+    @ObservationIgnored private var stripWanted: [Int] = []
+    @ObservationIgnored private var stripDone = Set<Int>()
+    @ObservationIgnored private var stripTask: Task<Void, Never>?
+
+    func requestStrip(_ frames: [Int]) {
+        stripWanted = frames
+        renderStrip()
+    }
+
+    private func clearStrip() {
+        stripFrames = [:]
+        stripDone = []
+        stripWanted = []
+    }
+
+    private func renderStrip() {
+        guard stripTask == nil else { return }
+        stripTask = Task {
+            while let film, let i = stripWanted.first(where: { !stripDone.contains($0) && $0 < film.plan.frames }) {
+                stripDone.insert(i)
+                let img = await Task.detached(priority: .utility) { () -> CGImage? in
+                    guard let pb = try? film.source.frame(i) else { return nil }
+                    return try? film.renderer.thumbnail(source: pb, frame: i, width: 160)
+                }.value
+                if let img, film === self.film, stripWanted.contains(i) {
+                    stripFrames[i] = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
+                }
+            }
+            stripTask = nil
         }
     }
 
@@ -1076,7 +1137,10 @@ final class FilmModel {
             } catch is CancellationError {
                 await MainActor.run { self.exportMessage = "Export cancelled" }
             } catch {
-                await MainActor.run { self.exportMessage = "Export failed: \(error.localizedDescription)" }
+                await MainActor.run {
+                    self.exportMessage = nil
+                    self.error = "The export failed: \(error.localizedDescription)"
+                }
             }
             await MainActor.run {
                 self.exportProgress = nil
