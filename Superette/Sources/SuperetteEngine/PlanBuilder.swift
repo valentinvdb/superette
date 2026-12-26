@@ -515,6 +515,18 @@ public struct ScanFiles: Sendable {
         return h.version == FilmAnalysis.version && h.key == key && FileManager.default.fileExists(atPath: plan.path)
     }
 
+    /// The plan, if the film is analysed. When the scan was moved since (same file, the analysis knows
+    /// it), the plan is told where it is now: exports and pictures read the scan from there.
+    public func loadPlan() throws -> FilmPlan? {
+        guard isAnalysed else { return nil }
+        var p = try FilmPlan.load(plan)
+        if p.source != scan.path, !FileManager.default.fileExists(atPath: p.source) {
+            p.source = scan.path
+            try writePlan(p, to: plan)
+        }
+        return p
+    }
+
     /// The analysis (cached; redone when the scan changed) and a fresh plan
     /// with the current recipe, written to `plan`. progress: (0...1, what is happening).
     @discardableResult
