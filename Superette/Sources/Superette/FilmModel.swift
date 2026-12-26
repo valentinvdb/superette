@@ -913,14 +913,7 @@ final class FilmModel {
     func splitScene() {
         guard canSplit, let film, let auto = try? film.automaticCuts() else { return }
         let f = frame
-        var c = recipe.cuts ?? Recipe.Cuts()
-        var remove = (c.remove ?? []).filter { abs($0 - f) > 5 }
-        if !auto.contains(f) {
-            remove += auto.filter { abs($0 - f) <= 5 }
-            c.add = Array(Set((c.add ?? []) + [f])).sorted()
-        }
-        c.remove = remove.isEmpty ? nil : remove.sorted()
-        if c.add?.isEmpty == true { c.add = nil }
+        let c = (recipe.cuts ?? Recipe.Cuts()).splitting(at: f, auto: auto)
         // the new scene goes where the scene it comes from goes (its film, its place)
         let old = organiser()
         var new = old
@@ -928,7 +921,7 @@ final class FilmModel {
         new.didSplit(name, scene: r, at: f)
         var changes = new.changes(from: old)
         var mine = changes[name] ?? recipe
-        mine.cuts = c.add == nil && c.remove == nil ? nil : c
+        mine.cuts = c
         changes[name] = mine
         commit(changes, old: old)
     }

@@ -158,6 +158,14 @@ public struct Recipe: Codable, Sendable, Equatable {
             self.add = add
             self.remove = remove
         }
+
+        /// These cuts with one more at `f`; cuts the analysis found (`auto`) within 5 frames move there.
+        /// Always written down as the user's, even when the analysis found the very same one: it may
+        /// have been dropped since (two pictures of one shot), and only the user's cuts are safe from that.
+        public func splitting(at f: Int, auto: [Int]) -> Cuts {
+            let gone = Set((remove ?? []).filter { abs($0 - f) > 5 } + auto.filter { $0 != f && abs($0 - f) <= 5 })
+            return Cuts(add: Set((add ?? []) + [f]).sorted(), remove: gone.isEmpty ? nil : gone.sorted())
+        }
     }
 
     public var fps: Double?
