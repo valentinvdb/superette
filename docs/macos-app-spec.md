@@ -162,7 +162,7 @@ Grain is part of the film and is not removed. Sharpening (edge-aware, default of
 
 | Preset | Codec | Use |
 |---|---|---|
-| Archive (default) | HEVC 10-bit, MP4, quality 0.65 (about 13 Mbit/s) | keeping, no visible loss |
+| Archive (default) | HEVC 10-bit, MP4, quality 0.6 (about 9.5 Mbit/s) | keeping, very close to the restored picture |
 | Sharing | H.264, MP4, quality 0.65 (about 8 Mbit/s) | plays everywhere |
 | Small | HEVC 10-bit, MP4, quality 0.5 (about 4.5 Mbit/s) | messages, recent devices |
 | Editing (optional) | ProRes 422 HQ, MOV (about 126 Mbit/s) | further editing; large |
