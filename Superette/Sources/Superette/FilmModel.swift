@@ -69,10 +69,15 @@ final class FilmModel {
     var fps: Double { recipe.fps ?? plan?.fps ?? 18 }
     /// The scene on screen. Kept apart from `frame`, so that views about the scene don't redraw at every frame.
     private(set) var scene = 0
+    /// The current frame is its scene's first. Kept apart from `frame` for the same reason: only the
+    /// time and the playhead may read `frame` in a view, or the window is laid out again at every frame.
+    private(set) var atSceneStart = true
 
     private func updateScene() {
         let k = film?.plan.scene(of: frame) ?? 0
         if k != scene { scene = k }
+        let start = film.map { $0.plan.scenes[k].start == frame } ?? true
+        if start != atSceneStart { atSceneStart = start }
     }
 
     // MARK: opening
@@ -365,6 +370,22 @@ final class FilmModel {
         }
     }
 
+    /// Where each scene starts in the film on screen, counting what is in it (kept until the film changes).
+    var filmStarts: (starts: [SceneID: Int], total: Int) {
+        let film = outputFilm
+        let key = OrganiserKey(library: library.organiserVersion, film: film, plan: planVersion, recipe: recipe)
+        if let (k, v) = startsCache, k == key { return v }
+        var at = 0
+        var starts: [SceneID: Int] = [:]
+        for s in filmTimeline() {
+            starts[s.id] = at
+            if !s.out { at += s.frames.count }
+        }
+        startsCache = (key, (starts, at))
+        return (starts, at)
+    }
+    @ObservationIgnored private var startsCache: (OrganiserKey, (starts: [SceneID: Int], total: Int))?
+
     /// The library's organisation with this film as it is in memory (its newest recipe and plan).
     func organiser() -> Organiser {
         let key = OrganiserKey(library: library.organiserVersion, film: openName, plan: planVersion, recipe: recipe)
@@ -428,7 +449,15 @@ final class FilmModel {
         commit(new.changes(from: old), old: old)
     }
 
-    func commit(_ changes: [String: Recipe], old: Organiser) {
+    func commit(_ edits: [String: Recipe], old: Organiser) {
+        var changes = edits
+        infoTask?.cancel()
+        for (name, info) in pendingInfo {
+            guard var r = changes[name] ?? (name == openName ? recipe : old.films[name]?.recipe) else { continue }
+            for (k, v) in info { r.setInfo(k, v) }
+            if edits[name] != nil || r != old.films[name]?.recipe { changes[name] = r }
+        }
+        if !pendingInfo.isEmpty { pendingInfo = [:] }
         guard !changes.isEmpty else { return }
         var before: [String: Recipe] = [:]
         for name in changes.keys { before[name] = name == openName ? committed : old.films[name]?.recipe }
@@ -815,8 +844,21 @@ final class FilmModel {
     func setFPS(_ fps: Double?) {
         let wasPlaying = isPlaying
         stop()
-        recipe.fps = fps == plan?.fps ? nil : fps
-        changed(scenes: [])
+        let old = organiser()
+        let others = Set(scansInFilm + [outputFilm].compactMap { $0 }).subtracting([openName].compactMap { $0 })
+        if others.isEmpty {
+            recipe.fps = fps == plan?.fps ? nil : fps
+            changed(scenes: [])
+        } else {  // the film and all the scans it has scenes from
+            var changes: [String: Recipe] = [:]
+            for name in others.union([openName].compactMap { $0 }) {
+                guard let f = old.films[name] else { continue }
+                var r = f.recipe
+                r.fps = fps == f.planFPS && !f.isCollection ? nil : fps
+                if r != f.recipe { changes[name] = r }
+            }
+            commit(changes, old: old)
+        }
         if wasPlaying { play() }
     }
 
@@ -855,7 +897,7 @@ final class FilmModel {
     /// A cut can go at the current frame: not on a scene's first frame, not in left-out film.
     var canSplit: Bool {
         guard canReplan, let plan else { return false }
-        return plan.scenes[scene].start != frame && !isRemoved(scene)
+        return plan.scenes.indices.contains(scene) && !atSceneStart && !isRemoved(scene)
     }
 
     /// Scene `k` can be joined with the one before (neither is left-out blank film).
@@ -941,16 +983,18 @@ final class FilmModel {
     @ObservationIgnored private var committed = Recipe()
     @ObservationIgnored private var lastEdit = Date.distantPast
 
-    var canUndo: Bool { !undoStack.isEmpty }
+    var canUndo: Bool { !undoStack.isEmpty || !pendingInfo.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
     func undo() {
+        saveInfo()
         guard let s = undoStack.popLast() else { return }
         redoStack.append(current(s))
         restore(s)
     }
 
     func redo() {
+        saveInfo()
         guard let s = redoStack.popLast() else { return }
         undoStack.append(current(s))
         restore(s)
@@ -987,12 +1031,34 @@ final class FilmModel {
 
     // MARK: film info
 
-    func info(_ key: String) -> String { recipe.infoText(key) }
+    /// Of the film on screen, whichever scan the scene comes from.
+    func info(_ key: String) -> String {
+        guard let name = outputFilm, name != openName else { return recipe.infoText(key) }
+        return pendingInfo[name]?[key] ?? organiser().films[name]?.recipe.infoText(key) ?? ""
+    }
 
     func setInfo(_ key: String, _ value: String) {
-        guard value != recipe.infoText(key) else { return }
-        recipe.setInfo(key, value)
-        changed(scenes: [])
+        guard value != info(key) else { return }
+        guard let name = outputFilm, name != openName else {
+            recipe.setInfo(key, value)
+            changed(scenes: [])
+            return
+        }
+        // another film's files are read again when they are saved: not at every key
+        pendingInfo[name, default: [:]][key] = value
+        infoTask?.cancel()
+        infoTask = Task {
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { saveInfo() }
+        }
+    }
+
+    /// Typed details of films other than the open one, not saved yet.
+    private var pendingInfo: [String: [String: String]] = [:]
+    @ObservationIgnored private var infoTask: Task<Void, Never>?
+
+    private func saveInfo() {
+        if !pendingInfo.isEmpty { commit([:], old: organiser()) }
     }
 
     // MARK: copy and paste
@@ -1137,6 +1203,7 @@ final class FilmModel {
     }
 
     func saveNow() {
+        saveInfo()
         guard let film else { return }
         defer { refreshLibrary() }
         do {

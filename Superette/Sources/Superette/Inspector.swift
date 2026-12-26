@@ -108,12 +108,13 @@ struct ReviewInspector: View {
                             Button("Flag Again") { model.setChecked(false, scenes: [s]) }.buttonStyle(.link)
                         }
                     }
+                    .frame(minHeight: FlagBox.height)
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
                         ForEach(flags, id: \.code) { f in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(systemName: "flag.fill").foregroundStyle(Color.review)
-                                Text(f.text.prefix(1).uppercased() + f.text.dropFirst()).fixedSize(horizontal: false, vertical: true)
+                                Text(f.text.prefix(1).uppercased() + f.text.dropFirst()).lineLimit(flags.count > 1 ? 1 : 2).help(f.text)
                                 Spacer(minLength: 0)
                                 if flags.count > 1 {
                                     Button("Dismiss", systemImage: "xmark") { model.dismissFlag(f.code) }
@@ -123,15 +124,12 @@ struct ReviewInspector: View {
                             }
                         }
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.review.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                    .modifier(FlagBox())
                 }
                 HStack {
-                    if picked.contains(where: model.isFlagged) {
-                        Button("Mark Reviewed") { model.setChecked(true, scenes: picked) }
-                            .buttonStyle(.borderedProminent).help("Looked at it: dismiss its flags (R)")
-                    }
+                    Button("Mark Reviewed") { model.setChecked(true, scenes: picked) }
+                        .buttonStyle(.borderedProminent).help("Looked at it: dismiss its flags (R)")
+                        .disabled(!picked.contains(where: model.isFlagged))
                     Button("Next Flagged", systemImage: "chevron.right") { model.nextFlagged() }
                         .labelStyle(TrailingIcon()).help("The next scene to review, then on to the next film that has one (N)")
                 }
@@ -195,6 +193,19 @@ extension View {
     }
 }
 
+/// What was flagged in the scene. As high as the line that says nothing was, so that what is
+/// under it stays in place from scene to scene while the film plays.
+struct FlagBox: ViewModifier {
+    static let height: CGFloat = 54
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
+            .background(Color.review.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 struct TrailingIcon: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {
@@ -229,7 +240,10 @@ struct RestoreInspector: View {
         let out = model.isRemoved(model.scene) && !wholeFilm
         VStack(alignment: .leading, spacing: 20) {
             let flags = model.flags()
-            if !flags.isEmpty {
+            if flags.isEmpty {
+                Label("Nothing flagged in this scene", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                    .frame(minHeight: FlagBox.height)
+            } else {
                 HStack(spacing: 8) {
                     Image(systemName: "flag.fill").foregroundStyle(Color.review)
                     Text(flags.count == 1 ? flags[0].text.prefix(1).uppercased() + flags[0].text.dropFirst() : "\(flags.count) things to review")
@@ -237,8 +251,7 @@ struct RestoreInspector: View {
                     Spacer(minLength: 0)
                     Button("Review") { model.workMode = .review }.controlSize(.small)
                 }
-                .padding(10)
-                .background(Color.review.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                .modifier(FlagBox())
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -446,7 +459,7 @@ struct AdjustSlider: View {
 /// Title, year, place and description: kept in the recipe, written into exported files.
 struct FilmInfoSection: View {
     let model: FilmModel
-    var name: String { model.openName ?? "" }
+    var name: String { model.outputFilm ?? "" }
     @State private var title = ""
     @State private var year = ""
     @State private var place = ""
@@ -474,13 +487,13 @@ struct FilmInfoSection: View {
         .textFieldStyle(.roundedBorder)
         .labelsHidden()
         .safeAreaInset(edge: .bottom) {
-            Text(model.film.map { "File: \(URL(fileURLWithPath: $0.plan.source).lastPathComponent)" } ?? "")
+            Text(model.film.map { "Scan: \(URL(fileURLWithPath: $0.plan.source).lastPathComponent)" } ?? "")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: load)
-        .onChange(of: model.openName) { load() }
-        .onChange(of: model.recipe.info) { load() }  // renamed in the library, or undone
+        .onChange(of: name) { load() }
+        .onChange(of: ["title", "year", "place", "description"].map(model.info)) { load() }  // renamed in the library, or undone
         .onChange(of: [title, year, place, description]) { save() }
     }
 

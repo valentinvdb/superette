@@ -311,30 +311,15 @@ struct ScrubTrack: View {
 
     var body: some View {
         let k = scenes.firstIndex { $0.id == model.currentScene }
-        let here = k.map { k in
-            let r = scenes[k].frames
-            return layout.x[k] + layout.w[k] * CGFloat(min(max(model.frame - r.lowerBound, 0), r.count)) / CGFloat(max(r.count, 1))
-        }
-        let at = dragging ?? here ?? 0
         ZStack(alignment: .topLeading) {
-            // the track, a segment per scene
+            // the track, a segment per scene; those already played are filled
             ForEach(scenes.indices, id: \.self) { i in
-                Capsule().fill(Color.primary.opacity(scenes[i].out ? 0.06 : 0.16))
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(scenes[i].out ? 0.15 : 0.5))
-                            .frame(width: min(max(at - layout.x[i], 0), layout.w[i]))
-                    }
+                Capsule().fill(Color.primary.opacity(Self.shade(scenes[i], played: dragging == nil && i < (k ?? 0))))
                     .frame(width: layout.w[i], height: 3)
                     .offset(x: layout.x[i], y: 5)
             }
-            // the playhead, down over the scenes
-            VStack(spacing: 0) {
-                Capsule().fill(.white).frame(width: 9, height: 12)
-                Rectangle().fill(.white).frame(width: 2, height: Filmstrip.tile + Filmstrip.track - 10)
-            }
-            .shadow(color: .black.opacity(0.6), radius: 1.5)
-            .offset(x: at - 4.5)
-            .allowsHitTesting(false)
+            Playhead(model: model, scenes: scenes, layout: layout, current: k, dragging: dragging)
+                .allowsHitTesting(false)
             Color.clear.contentShape(Rectangle())
                 .frame(width: max(layout.width, 1), height: Filmstrip.track)
                 .gesture(DragGesture(minimumDistance: 0)
@@ -356,9 +341,42 @@ struct ScrubTrack: View {
         .frame(width: max(layout.width, 1), height: Filmstrip.track, alignment: .topLeading)
         .accessibilityElement()
         .accessibilityLabel("Position in the film")
-        .accessibilityValue(model.position.text)
+        .accessibilityValue(k.map { "Scene \($0 + 1) of \(scenes.count)" } ?? "")
         .accessibilityAdjustableAction { d in
             model.step(d == .increment ? Int(model.fps) : -Int(model.fps))
+        }
+    }
+
+    static func shade(_ s: FilmModel.TimelineScene, played: Bool) -> Double { played ? (s.out ? 0.2 : 0.6) : s.out ? 0.06 : 0.16 }
+
+    /// The part that moves at every frame, and nothing else.
+    struct Playhead: View {
+        let model: FilmModel
+        let scenes: [FilmModel.TimelineScene]
+        let layout: StripLayout
+        let current: Int?
+        let dragging: CGFloat?
+
+        var body: some View {
+            let at = dragging ?? current.map { k in
+                let r = scenes[k].frames
+                return layout.x[k] + layout.w[k] * CGFloat(min(max(model.frame - r.lowerBound, 0), r.count)) / CGFloat(max(r.count, 1))
+            } ?? 0
+            ZStack(alignment: .topLeading) {
+                if dragging == nil, let k = current {
+                    Capsule().fill(Color.primary.opacity(ScrubTrack.shade(scenes[k], played: true) - 0.1))
+                        .frame(width: max(at - layout.x[k], 0), height: 3)
+                        .offset(x: layout.x[k], y: 5)
+                }
+                // down over the scenes
+                VStack(spacing: 0) {
+                    Capsule().fill(.white).frame(width: 9, height: 12)
+                    Rectangle().fill(.white).frame(width: 2, height: Filmstrip.tile + Filmstrip.track - 10)
+                }
+                .shadow(color: .black.opacity(0.6), radius: 1.5)
+                .offset(x: at - 4.5)
+            }
+            .frame(width: max(layout.width, 1), height: Filmstrip.track, alignment: .topLeading)
         }
     }
 
@@ -369,15 +387,14 @@ struct ScrubTrack: View {
 }
 
 extension FilmModel {
-    /// Where the picture is in the film, and how long the film is (without the scenes that are not in it).
-    var position: (now: String, total: String, text: String) {
-        var t = 0, total = 0
-        for s in filmTimeline() where !s.out {
-            if s.id == currentScene { t = total + max(frame - s.frames.lowerBound, 0) }
-            total += s.frames.count
-        }
-        let a = timecode(t, fps: fps), b = timecode(total, fps: fps)
-        return (a, b, "\(a) of \(b)")
+    /// How long the film is, without the scenes that are not in it.
+    var filmLength: String { timecode(filmStarts.total, fps: fps) }
+
+    /// Where the picture is in the film. Changes at every frame.
+    var position: String {
+        guard let s = currentScene, let plan else { return timecode(0, fps: fps) }
+        let into = isRemoved(scene) ? 0 : max(frame - plan.range(ofScene: scene).lowerBound, 0)
+        return timecode((filmStarts.starts[s] ?? 0) + into, fps: fps)
     }
 
     /// Moves a scene one place earlier or later in the film on screen.

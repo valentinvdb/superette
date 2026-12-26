@@ -41,7 +41,8 @@ final class Library {
         organiserVersion += 1
     }
 
-    @ObservationIgnored private(set) var organiserVersion = 0
+    /// Observed: views that read the organisation through a cache learn from it that it changed.
+    private(set) var organiserVersion = 0
 
     /// The film's state, its scenes counted as they are organised.
     func status(_ it: Item) -> Status {

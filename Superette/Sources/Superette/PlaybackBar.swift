@@ -80,19 +80,25 @@ struct PlayButtons: View {
     }
 }
 
-/// The time in the film as exported. On its own: it changes at every frame.
+/// The time in the film as exported. The time itself changes at every frame: it lies over a
+/// hidden text as wide as it gets, so the bar around it isn't measured again each time.
 struct TimeLabel: View {
     let model: FilmModel
     var total = true
 
     var body: some View {
-        let p = model.position
+        let t = model.filmLength
         HStack(spacing: 4) {
-            Text(p.now)
-            if total { Text("/ \(p.total)").foregroundStyle(.secondary) }
+            Text(t).hidden().overlay(alignment: .trailing) { Now(model: model) }
+            if total { Text("/ \(t)").foregroundStyle(.secondary) }
         }
         .monospacedDigit().lineLimit(1).fixedSize()
-        .help("Time in the film as exported (scenes not in the film don't count). Frame \(model.frame) of the scan.")
+        .help("Time in the film as exported (scenes not in the film don't count)")
+    }
+
+    struct Now: View {
+        let model: FilmModel
+        var body: some View { Text(model.position).fixedSize() }
     }
 }
 

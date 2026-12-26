@@ -347,7 +347,7 @@ extension View {
     /// Controls above or below a list, which scrolls away under them.
     @ViewBuilder func edgeBar<C: View>(_ edge: VerticalEdge, @ViewBuilder content: () -> C) -> some View {
         if #available(macOS 26, *) {
-            safeAreaBar(edge: edge, spacing: 0, content: content)
+            safeAreaBar(edge: edge, spacing: 0, content: content).scrollEdgeEffectStyle(.hard, for: edge == .top ? .top : .bottom)
         } else {
             safeAreaInset(edge: edge, spacing: 0) { content().background(.bar) }
         }
