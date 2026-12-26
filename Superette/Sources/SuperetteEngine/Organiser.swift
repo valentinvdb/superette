@@ -36,6 +36,8 @@ public struct FilmOutline: Sendable {
     public var outputSize: [Int]
     public var planFPS: Double
     public var recipe: Recipe
+    /// The plan was made with another framing than the recipe's: it has to be made again.
+    public var framingChanged = false
     /// Scenes with flags the recipe hasn't dismissed.
     public var flagged: Set<Int>
     /// Scenes left out entirely (blank film), and scenes with their own adjustments.
@@ -53,6 +55,7 @@ public struct FilmOutline: Sendable {
         frames = plan.frames
         outputSize = plan.outputSize
         planFPS = plan.fps
+        framingChanged = plan.framing ?? Framing.normal.rawValue != recipe.framingMode.rawValue
         self.recipe = recipe
         flagged = Set(plan.scenes.indices.filter { k in
             let gone = recipe.dismissed(inScene: k, of: plan)

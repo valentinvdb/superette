@@ -450,7 +450,9 @@ public enum Exporter {
             segs[segs.count - 1].chapters[range.lowerBound] = label(s)
         }
         let own = seq.contains { $0.film == x } ? fx : first
-        return (segs, (own.outputSize[0], own.outputSize[1]), o.fps(of: x))
+        // from the plan itself: the outline may be a moment older
+        let size = loaded[own.name]?.0.outputSize ?? own.outputSize
+        return (segs, (size[0], size[1]), o.fps(of: x))
     }
 
     /// Frames and duration of a written file (reads packets, no decoding).

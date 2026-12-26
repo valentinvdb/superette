@@ -16,13 +16,6 @@ public struct FilmAnalysis: Sendable {
         public var thumbSize: [Int]  // w, h
         public var scanSize: [Int]
         public var sourceFrames: Int
-
-        /// Made by this version, or by one that would have given the same. Version 1 could take a bright
-        /// strip of picture on the right for the sprocket hole, which put the crop in the wrong place:
-        /// those are made again.
-        public var isCurrent: Bool {
-            version == FilmAnalysis.version || (version == 1 && geometry.sprocket.side == "left")
-        }
     }
 
     /// Identifies the scan the analysis was made from.
@@ -37,7 +30,9 @@ public struct FilmAnalysis: Sendable {
         }
     }
 
-    public static let version = 2
+    /// Analyses made by older versions are made again. 2: the hole isn't mistaken for bright picture on the
+    /// other side; 3: nor drawn away by bright picture touching it.
+    public static let version = 3
     public var header: Header
     public var hists: [Int32]
     public var thumbs: [UInt8]
@@ -80,7 +75,7 @@ public struct FilmAnalysis: Sendable {
         let header = try JSONDecoder().decode(Header.self, from: d.subdata(in: 16 ..< 16 + len))
         let n = header.diff.count
         let hb = n * 3 * 256 * 4, tb = n * header.thumbSize[0] * header.thumbSize[1] * 3
-        guard header.isCurrent, d.count == 16 + len + hb + tb, header.motion.count == n,
+        guard header.version == version, d.count == 16 + len + hb + tb, header.motion.count == n,
               header.geometry.centers.count == n else { throw EngineError("\(url.lastPathComponent): inconsistent analysis") }
         var hists = [Int32](repeating: 0, count: n * 768)
         hists.withUnsafeMutableBytes { _ = d.copyBytes(to: $0, from: 16 + len ..< 16 + len + hb) }
@@ -182,7 +177,7 @@ public enum PlanBuilder {
     }
 
     /// Version of the scene rules below; plans made with older ones are made again.
-    public static let rules = 2
+    public static let rules = 3
 
     /// Fewer, truer scenes: slivers of a few frames (around an overexposed restart) join the neighbouring
     /// scene, and cuts between two pictures of the same shot go. Cuts the recipe added and the edges of
@@ -255,7 +250,8 @@ public enum PlanBuilder {
         var s = s0
         if let f = rec.fps { s.fps = f }
         let n = an.frames
-        let g = an.header.geometry, crop = g.crop
+        let g = an.header.geometry, framing = rec.framingMode
+        let crop = framing == .normal ? g.crop : g.crop.with(margin: framing.margin, sides: framing.sideMargin)
         let w = crop.w, h = crop.h
 
         // scenes: automatic cuts, recipe edits, blank film as scenes of its own
@@ -344,8 +340,10 @@ public enum PlanBuilder {
         var trim = FilmPlan.Trim(left: 0, right: 0, top: 0, bottom: 0)
         if strengths.contains(where: { $0 > 0 }) {
             (corr, zoom) = planStabilization(motion: an.header.motion, starts: starts, w: w, h: h, strengths: strengths, maxZooms: zooms)
-            trim = edgeTrim(corr, w: w, h: h, pct: s.trimPercent)
+            trim = edgeTrim(corr, w: w, h: h, pct: framing == .normal ? s.trimPercent : framing.trimPercent)
         }
+        // wide: the film's sides show as they are, moving with the shake
+        if framing == .wide { (trim.left, trim.right) = (0, 0) }
         if (w - trim.left - trim.right) % 2 != 0 { trim.right += 1 }
         if (h - trim.top - trim.bottom) % 2 != 0 { trim.bottom += 1 }
 
@@ -367,7 +365,7 @@ public enum PlanBuilder {
                 if (settings[k].stability ?? "normal") != "off", s.deshake > 0 {
                     if m.coarseMotion > 0.45 { f.append("uncertain_stabilization") }
                     if m.atLimit > 0.2 { f.append("strong_shake") }
-                    if m.fill > 0.25 { f.append("edge_fill") }
+                    if m.fill > 0.25, framing != .wide { f.append("edge_fill") }
                 }
                 if m.sprocketLost > 0.5 { f.append("film_registration") }
                 if m.spikes >= 2 { f.append("damaged_frames") }
@@ -376,16 +374,28 @@ public enum PlanBuilder {
             scenes.append(FilmPlan.Scene(start: a, autoLUT: autoLUTs[k], flags: flags))
         }
 
+        // the picture can go on above and below the sprocket hole, but the hole itself shows only in the wide framing:
+        // its columns leave the picture, and the edge beside it is repeated where shake would bring it in
+        let hole = framing == .wide ? (left: 0, right: 0) : crop.intoHole(side: g.sprocket.side)
+        var clear = crop
+        clear.x += hole.left
+        clear.w -= hole.left + hole.right
+        let pw = clear.w
+        trim.left = max(trim.left - hole.left, 0)
+        trim.right = max(trim.right - hole.right, 0)
+        if (trim.left + trim.right) % 2 != 0 { if hole.left > 0 { trim.left += 1 } else { trim.right += 1 } }
+
         var matrices: [[Double]] = [], origins: [[Double]] = []
         for i in 0 ..< n {
-            let o = crop.origin(centre: g.centers[i], edge: g.edges[i])
-            matrices.append(stabilizationMatrix(origin: o, w: w, h: h, correction: corr[i], zoom: zoom[i]))
+            let o = clear.origin(centre: g.centers[i], edge: g.edges[i])
+            matrices.append(stabilizationMatrix(origin: o, w: pw, h: h, correction: corr[i], zoom: zoom[i]))
             origins.append([o.0, o.1])
         }
         return FilmPlan(format: "superette-plan", version: 1, source: scan.path, scanSize: an.header.scanSize,
-                        sourceFrames: an.header.sourceFrames, fps: s.fps, frames: n, pictureSize: [w, h], trim: trim,
-                        outputSize: [w - trim.left - trim.right, h - trim.top - trim.bottom], saturation: s.color.saturation,
-                        matrices: matrices, origins: origins, gains: gains, scenes: scenes, blankRuns: blank, rules: rules)
+                        sourceFrames: an.header.sourceFrames, fps: s.fps, frames: n, pictureSize: [pw, h], trim: trim,
+                        outputSize: [pw - trim.left - trim.right, h - trim.top - trim.bottom], saturation: s.color.saturation,
+                        matrices: matrices, origins: origins, gains: gains, scenes: scenes, blankRuns: blank, rules: rules,
+                        framing: framing == .normal ? nil : framing.rawValue)
     }
 
     struct Metrics {
@@ -506,7 +516,7 @@ public struct ScanFiles: Sendable {
     /// The analysis next to the plan is up to date with the scan.
     public var isAnalysed: Bool {
         guard let h = FilmAnalysis.header(analysis), let key = try? FilmAnalysis.Key(scan: scan) else { return false }
-        return h.isCurrent && h.key == key && FileManager.default.fileExists(atPath: plan.path)
+        return h.version == FilmAnalysis.version && h.key == key && FileManager.default.fileExists(atPath: plan.path)
     }
 
     /// The analysis (cached; redone when the scan changed) and a fresh plan

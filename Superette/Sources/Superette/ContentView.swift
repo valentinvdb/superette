@@ -533,6 +533,18 @@ struct Inspector: View {
 
                 Divider().padding(.horizontal, 14).padding(.top, 10)
 
+                AdjustGroup("Framing", icon: "crop", key: "framing",
+                            adjusted: model.framing != .normal, reset: { model.setFraming(.normal) }) {
+                    Picker("Framing", selection: Binding(get: { model.framing }, set: { model.setFraming($0) })) {
+                        Text("Wide").tag(Framing.wide)
+                        Text("Normal").tag(Framing.normal)
+                        Text("Tight").tag(Framing.tight)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    Text("For the whole film. Wide shows all there is, with the film's rough black sides and the sprocket hole; tight crops a little more than normal.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .disabled(!model.canReplan)
                 AdjustGroup("Speed", icon: "speedometer", key: "speed", adjusted: false, reset: nil) {
                     Picker("Shot at", selection: Binding(get: { model.fps }, set: { model.setFPS($0) })) {
                         ForEach([16.0, 18, 24], id: \.self) { Text("\(Int($0)) fps").tag($0) }

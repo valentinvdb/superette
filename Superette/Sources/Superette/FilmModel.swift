@@ -747,7 +747,25 @@ final class FilmModel {
         if wasPlaying { play() }
     }
 
-    // MARK: steadiness and cuts
+    // MARK: framing, steadiness and cuts
+
+    var framing: Framing { recipe.framingMode }
+
+    /// How much of the picture is kept, in the film on screen: for every scan it has scenes from,
+    /// so that all its scenes are framed alike.
+    func setFraming(_ f: Framing) {
+        guard let openName else { return }
+        let old = organiser()
+        var names = Set([openName])
+        if let x = outputFilm { names.formUnion(old.sequence(of: x).map(\.film)) }
+        var changes: [String: Recipe] = [:]
+        for name in names {
+            guard var r = name == openName ? recipe : old.films[name]?.recipe, r.framingMode != f else { continue }
+            r.framingMode = f
+            changes[name] = r
+        }
+        commit(changes, old: old)
+    }
 
     static let stabilityLevels = ["off", "light", "normal", "strong"]
 
@@ -882,8 +900,14 @@ final class FilmModel {
                 committed = r
                 apply(scenes: nil)
             } else if let it = library.item(named: name) {
+                let reframed = it.outline.map { $0.recipe.framingMode != r.framingMode } ?? false
                 do { try r.save(it.files.recipe, keepEmpty: it.files.isCollection) } catch { self.error = error.localizedDescription }
                 library.refresh(it.files)
+                if reframed, !it.files.isCollection {
+                    let t = library.replan(it.files)
+                    // opened meanwhile, with the old plan
+                    Task { await t.value; if name == openName { scheduleReplan() } }
+                }
             }
         }
     }
@@ -1028,6 +1052,7 @@ final class FilmModel {
         exportTask = Task.detached(priority: .utility) {
             do {
                 // own renderers with the settings as they are now: edits during export don't leak into them
+                await self.library.finishReplans()
                 let (segs, size, fps) = try await Exporter.segments(of: name, organiser: o)
                 let r = try await Exporter.export(segments: segs, size: size, to: url, preset: preset, fps: fps, outputFPS: rate,
                                                   info: FilmInfo(recipe: recipe, name: name)) { done, total in

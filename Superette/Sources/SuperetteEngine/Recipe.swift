@@ -114,6 +114,39 @@ public enum JSONValue: Codable, Sendable, Equatable {
     }
 }
 
+/// How much of the film's picture the result keeps. Steadying moves the picture, so its edges have to be
+/// trimmed (or filled by repeating the edge pixels), and a margin keeps the film's dark border out.
+public enum Framing: String, CaseIterable, Sendable {
+    /// The whole width of the film's picture, with its ragged dark sides and the sprocket hole where the picture
+    /// goes on above and below it, and about 97% of its height.
+    case wide
+    /// About 91%: edges filled in about 2% of the frames.
+    case normal
+    /// About 88%: nothing filled in, more room for ragged borders.
+    case tight
+
+    /// Safety margin inside the picture's borders (a fraction of its height).
+    var margin: Double {
+        switch self {
+        case .wide: 0.004
+        case .normal: 0.01
+        case .tight: 0.02
+        }
+    }
+
+    /// The margin at the sides; wide goes a little past the picture.
+    var sideMargin: Double { self == .wide ? -0.008 : margin }
+
+    /// The share of frames (in percent) whose moving edges are trimmed off entirely.
+    var trimPercent: Double {
+        switch self {
+        case .wide: 75
+        case .normal: 98
+        case .tight: 99.8
+        }
+    }
+}
+
 /// `processed/<name>.recipe.json`: the user's decisions for one film. Scenes
 /// are referred to by any frame inside them, so overrides survive small cut
 /// moves.
@@ -130,6 +163,8 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var fps: Double?
     public var look: Overrides?
     public var stability: String?
+    /// How much of the picture is kept: "wide" or "tight" (nil: normal), for the whole scan.
+    public var framing: String?
     public var cuts: Cuts?
     public var scenes: [String: Overrides]?
     public var dismiss: [String: [String]]?
@@ -146,6 +181,12 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var names: [String: String]?
     /// The film has been looked through (a mark for the user; it changes nothing in the film).
     public var reviewed: Bool?
+
+    /// `framing` as a value (unknown ones count as normal).
+    public var framingMode: Framing {
+        get { framing.flatMap(Framing.init) ?? .normal }
+        set { framing = newValue == .normal ? nil : newValue.rawValue }
+    }
 
     public init() {}
 
@@ -202,6 +243,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.give?.isEmpty == true { r.give = nil }
         if r.names?.isEmpty == true { r.names = nil }
         if r.reviewed == false { r.reviewed = nil }
+        if r.framing == Framing.normal.rawValue { r.framing = nil }
         return r
     }
 

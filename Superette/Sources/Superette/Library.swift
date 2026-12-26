@@ -94,6 +94,7 @@ final class Library {
 
     /// Films being analysed: progress 0...1 and what is happening (also films opened from outside the folder).
     private(set) var analysing: [String: (fraction: Double, what: String)] = [:]
+    @ObservationIgnored private var replans: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var inFlight: [String: Task<FilmPlan, Error>] = [:]
     /// Analyses the user cancelled: the background queue leaves them until the next rescan.
     @ObservationIgnored private var skipped = Set<String>()
@@ -232,6 +233,8 @@ final class Library {
         }
         items = new.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         reorganise()
+        // left over from a framing change that wasn't finished (the app quit)
+        for it in items where it.outline?.framingChanged == true { replan(it.files) }
         startQueue()
         startThumbnails()
     }
@@ -442,6 +445,26 @@ final class Library {
         return t
     }
 
+    /// Makes the film's plan again from its kept analysis, after its recipe changed what the plan depends on
+    /// while it wasn't open (quick; the film stays usable meanwhile). One at a time per film, the last recipe wins.
+    @discardableResult
+    func replan(_ files: ScanFiles) -> Task<Void, Never> {
+        let before = replans[files.name]
+        let t = Task {
+            await before?.value
+            let r = await Task.detached(priority: .userInitiated) { () -> Error? in
+                do { try await files.prepare() } catch { return error }
+                return nil
+            }.value
+            if let r { setStatus(files, .failed(r.localizedDescription)) } else { refresh(files) }
+        }
+        replans[files.name] = t
+        return t
+    }
+
+    /// Waits for the plans being made again (before an export reads them).
+    func finishReplans() async { for t in replans.values { await t.value } }
+
     private func update(_ name: String, _ f: Double, _ what: String) {
         guard inFlight[name] != nil else { return }  // a late callback after the end
         analysing[name] = (f, what)
@@ -490,6 +513,7 @@ final class Library {
             for (n, files) in films.enumerated() {
                 if Task.isCancelled { break }
                 batchProgress = (n + 1, films.count, 0)
+                await finishReplans()
                 let work = Task.detached(priority: .utility) { () throws -> Void in
                     let recipe = organiser.films[files.name]?.recipe ?? Recipe()
                     let (segs, size, fps) = try await Exporter.segments(of: files.name, organiser: organiser)

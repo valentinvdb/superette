@@ -120,10 +120,11 @@ public final class Renderer: @unchecked Sendable {
         // Python samples only the picture's sub-rectangle with replicated borders
         let o = plan.origins[i], w = Double(plan.pictureSize[0]), h = Double(plan.pictureSize[1])
         let x0 = max(floor(o[0]), 0), y0 = max(floor(o[1]), 0)
+        let sides = plan.framing == Framing.wide.rawValue  // the real film beyond the sides, not repeated pixels
         let x1 = min(ceil(o[0] + w), Double(scan.0)), y1 = min(ceil(o[1] + h), Double(scan.1))
         let p = ShaderParams(
             m0: [Float(ia), Float(ib), Float(itx), 0], m1: [Float(ic), Float(id), Float(ity), 0],
-            bounds: [Float(x0), Float(y0), Float(x1 - 1), Float(y1 - 1)],
+            bounds: [sides ? 0 : Float(x0), Float(y0), Float((sides ? Double(scan.0) : x1) - 1), Float(y1 - 1)],
             offset: [Float(plan.trim.left), Float(plan.trim.top)],
             gain: Float(plan.gains[i]), saturation: sat, useColor: mode == .restored ? 1 : 0)
         return (p, lut)

@@ -47,9 +47,11 @@ public struct FilmPlan: Codable, Sendable {
     public var blankRuns: [[Int]]?
     /// The scene rules the plan was made with (`PlanBuilder.rules`); older plans are made again.
     public var rules: Int?
+    /// The recipe's framing the plan was made with (nil: normal).
+    public var framing: String?
 
     enum CodingKeys: String, CodingKey {
-        case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes, rules
+        case format, version, source, fps, frames, trim, saturation, matrices, origins, gains, scenes, rules, framing
         case scanSize = "scan_size"
         case sourceFrames = "source_frames"
         case pictureSize = "picture_size"
@@ -183,7 +185,7 @@ public final class Film: @unchecked Sendable {
             && zip(new.matrices, old.matrices).allSatisfy { zip($0, $1).allSatisfy { abs($0 - $1) < 1e-4 } }
             && new.trim.left == old.trim.left && new.trim.right == old.trim.right && new.trim.top == old.trim.top && new.trim.bottom == old.trim.bottom
             && zip(new.scenes, old.scenes).allSatisfy { $0.flags == $1.flags }
-        return same ? nil : new
+        return same && new.framing == old.framing ? nil : new
     }
 
     /// The cuts the analysis finds on its own (before the recipe's edits).

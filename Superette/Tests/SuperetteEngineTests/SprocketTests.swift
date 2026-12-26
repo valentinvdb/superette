@@ -27,16 +27,37 @@ struct SprocketTests {
         #expect(abs(s.center - 164) <= 1)
     }
 
-    @Test func oldAnalysesWithTheHoleOnTheRightAreMadeAgain() throws {
-        func header(_ version: Int, _ side: String) -> FilmAnalysis.Header {
-            let s = Sprocket(side: side, x0: 0, x1: 3, height: 76, center: 164, threshold: 0.9)
-            let c = Crop(x: 0, w: 4, top: 0, h: 4, frameTop: 0, frameBottom: 4, frameLeft: 0, frameRight: 4, borderFound: true)
-            return .init(version: version, key: try! .init(scan: .init(fileURLWithPath: "/")),
-                         geometry: .init(sprocket: s, crop: c, centers: [], edges: [], valid: []),
-                         diff: [], motion: [], thumbSize: [1, 1], scanSize: [4, 4], sourceFrames: 0)
+    /// A dark frame with the hole at `top`, and bright picture touching it over `bright`.
+    func frame(top: Int, bright: Range<Int>?) -> ScanImage {
+        let w = 432, h = 324
+        var px = [UInt8](repeating: 30, count: w * h * 4)
+        for y in 0 ..< h {
+            for x in 0 ..< w where (x < 8 && y >= top && y < top + 76) || (bright?.contains(y) ?? false) {
+                for c in 0 ..< 3 { px[(y * w + x) * 4 + c] = 252 }
+            }
         }
-        #expect(header(1, "left").isCurrent)
-        #expect(!header(1, "right").isCurrent)
-        #expect(header(2, "right").isCurrent)
+        return ScanImage(width: w, height: h, pixels: px)
+    }
+
+    @Test(arguments: [true, false]) func brightPictureTouchingTheHoleDoesNotMoveIt(below: Bool) throws {
+        let tracker = SprocketTracker(Sprocket(side: "left", x0: 0, x1: 8, height: 76, center: 163, threshold: 0.9), height: 324, width: 432)
+        let tops = (0 ..< 60).map { 124 + $0 % 4 }
+        let readings = tops.enumerated().map { i, top in
+            let touching = 20 ..< 40 ~= i
+            let bright = below ? top + 70 ..< top + 100 : top - 24 ..< top + 6
+            return tracker.locate(frame(top: top, bright: touching ? bright : nil))
+        }
+        let t = SprocketTracker.resolve(readings)
+        for (i, top) in tops.enumerated() {
+            #expect(t.valid[i])
+            #expect(abs(t.centers[i] - Double(top + 38)) < 1.5, "frame \(i): \(t.centers[i]) for \(top + 38), \(readings[i])")
+        }
+    }
+
+    @Test func aRealSlideOfTheFilmIsFollowed() throws {
+        let tracker = SprocketTracker(Sprocket(side: "left", x0: 0, x1: 8, height: 76, center: 163, threshold: 0.9), height: 324, width: 432)
+        let tops = (0 ..< 60).map { $0 < 30 ? 125 : 143 }
+        let t = SprocketTracker.resolve(tops.map { tracker.locate(frame(top: $0, bright: nil)) })
+        for (i, top) in tops.enumerated() { #expect(abs(t.centers[i] - Double(top + 38)) < 1) }
     }
 }

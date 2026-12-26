@@ -34,6 +34,26 @@ public struct Crop: Codable, Sendable, Equatable {
 
     /// Top-left corner of the crop in scan coordinates.
     public func origin(centre cy: Double, edge ex: Double) -> (Double, Double) { (ex + Double(x), cy + Double(top)) }
+
+    /// The crop with another safety margin inside the picture's borders (fractions of their height;
+    /// the analysis leaves 0.01). Negative: past them.
+    public func with(margin: Double, sides: Double) -> Crop {
+        let m = pyRound(margin * Double(frameBottom - frameTop)), s = pyRound(sides * Double(frameBottom - frameTop))
+        var c = self
+        c.x = frameLeft + s
+        c.w = (frameRight - frameLeft - 2 * s) / 2 * 2
+        c.top = frameTop + m
+        c.h = (frameBottom - frameTop - 2 * m) / 2 * 2
+        return c
+    }
+
+    /// How far (left, right) the crop reaches into the sprocket hole, or closer than `gap` to it:
+    /// even numbers, so that the width stays even without these columns.
+    func intoHole(side: String, gap: Int = 10) -> (left: Int, right: Int) {
+        let d = max(side == "left" ? gap - x : x + w + gap, 0)
+        let even = (d + 1) / 2 * 2
+        return side == "left" ? (even, 0) : (0, even)
+    }
 }
 
 // MARK: - numpy-compatible helpers
@@ -202,8 +222,23 @@ public struct SprocketTracker {
         xwin = max(12, (spr.x1 - spr.x0) / 2)
     }
 
-    /// (centre y, inner edge x, confidence 0...1)
-    public func locate(_ f: ScanImage) -> (Double, Double, Double) {
+    /// One frame's reading. `edges`: sharp top or bottom edges that could be the hole's (bright picture
+    /// touching it can hide one of them).
+    public struct Reading: Sendable {
+        public var centre: Double
+        public var edge: Double  // inner edge x
+        public var confidence: Double  // 0...1; around 0.5 only one edge is visible
+        public var height: Double
+        public var edges: [Edge] = []
+
+        public struct Edge: Sendable {
+            public var y: Double
+            public var isTop: Bool
+            public var edge: Double
+        }
+    }
+
+    public func locate(_ f: ScanImage) -> Reading {
         let nc = c1 - c0
         var hist = [Int](repeating: 0, count: 256)
         var strip = [UInt8](repeating: 0, count: h * nc)
@@ -251,16 +286,103 @@ public struct SprocketTracker {
         let bot = subpixelEdge(rows, y0 + H - e, y0 + H + e, rising: false)
         let cy = (top + bot) / 2
 
-        let r0 = max(Int(cy - Double(H) * 0.3), 0), r1 = max(Int(cy + Double(H) * 0.3), 1)
-        let a = max(edgeX - xwin, 0), b = min(edgeX + xwin, w)
-        var cols = [Double](repeating: 0, count: b - a)
-        for x in a ..< b {
-            var s = 0
-            for y in r0 ..< min(r1, h) { s += Int(f.maxChannel(x, y)) }
-            cols[x - a] = Double(s) / Double(max(min(r1, h) - r0, 1)) / peak
+        /// Inner edge of the hole, from the rows around its centre.
+        func innerEdge(_ cy: Double, _ H: Int) -> Double {
+            let r0 = max(Int(cy - Double(H) * 0.3), 0), r1 = max(Int(cy + Double(H) * 0.3), 1)
+            let a = max(edgeX - xwin, 0), b = min(edgeX + xwin, w)
+            var cols = [Double](repeating: 0, count: b - a)
+            for x in a ..< b {
+                var s = 0
+                for y in r0 ..< min(r1, h) { s += Int(f.maxChannel(x, y)) }
+                cols[x - a] = Double(s) / Double(max(min(r1, h) - r0, 1)) / peak
+            }
+            return Double(a) + subpixelEdge(cols, 0, cols.count, rising: spr.side == "right")
         }
-        let ex = Double(a) + subpixelEdge(cols, 0, cols.count, rising: spr.side == "right")
-        return (cy, ex, conf)
+
+        var reading = Reading(centre: cy, edge: innerEdge(cy, H), confidence: conf, height: bot - top)
+        do {
+            // single edges: dark on one side, bright all the way across a hole's height on the other
+            let k = max(H0 / 12, 4), gap = 3
+            for isTop in [true, false] {
+                let mid = Int(spr.center) + (isTop ? -H0 / 2 : H0 / 2)
+                var peakAt: (score: Double, y: Int)?
+                func keep() {
+                    guard let p = peakAt else { return }
+                    let y = subpixelEdge(rows, p.y - e, p.y + e, rising: isTop)
+                    let c = y + Double(isTop ? H0 : -H0) / 2
+                    reading.edges.append(.init(y: y, isTop: isTop, edge: innerEdge(c, H0)))
+                    peakAt = nil
+                }
+                for y in max(mid - search, k + gap) ..< min(mid + search, h - k - gap) {
+                    let a = (cs[y - gap] - cs[y - gap - k]) / Double(k), b = (cs[y + gap + k] - cs[y + gap]) / Double(k)
+                    let from = isTop ? y + gap : max(y - H0 + 8, 0), to = isTop ? min(y + H0 - 8, h) : y - gap
+                    let inside = (cs[to] - cs[from]) / Double(max(to - from, 1))
+                    let score = isTop ? b - a : a - b
+                    if score > 0.7, inside > 0.85 {
+                        if score > (peakAt?.score ?? 0) { peakAt = (score, y) }
+                    } else {
+                        keep()
+                    }
+                }
+                keep()
+            }
+        }
+        return reading
+    }
+
+    /// From this confidence both edges of the hole are clearly visible.
+    static let sure = 0.8
+
+    /// The hole's track over the film. Where bright picture touches the hole, the best match can slide along it:
+    /// the edges nearest to where the sure frames around put the hole count instead, and one is enough.
+    /// The hole looks taller where it glows (dark scenes), so its height is followed too.
+    static func resolve(_ readings: [Reading], reach: Double = 45) -> (centers: [Double], edges: [Double], valid: [Bool]) {
+        var ys = readings.map(\.centre), xs = readings.map(\.edge), valid = readings.map { $0.confidence >= 0.5 }
+        var sureFrames = readings.map { $0.confidence >= sure }
+        guard sureFrames.filter({ $0 }).count > 5 else { return (ys, xs, valid) }
+        let H = median(readings.indices.filter { sureFrames[$0] }.map { readings[$0].height })
+        let expected = cleanTrack(ys, valid: &sureFrames, maxDev: 25)
+
+        /// The top and bottom edge that go together as a hole where it is expected.
+        func pair(_ i: Int, _ heights: ClosedRange<Double>) -> (t: Reading.Edge, b: Reading.Edge)? {
+            var best: (d: Double, t: Reading.Edge, b: Reading.Edge)?
+            for t in readings[i].edges where t.isTop {
+                for b in readings[i].edges where !b.isTop && heights.contains(b.y - t.y) {
+                    let d = abs((t.y + b.y) / 2 - expected[i])
+                    if d < (best?.d ?? reach) { best = (d, t, b) }
+                }
+            }
+            return best.map { ($0.t, $0.b) }
+        }
+        // the hole's height around each frame: running median over the frames that show both edges
+        let seen = readings.indices.compactMap { i in pair(i, H - 10 ... H * 1.14).map { (i, $0.b.y - $0.t.y) } }
+        var height = [Double](repeating: H, count: readings.count)
+        if seen.count > 20 {
+            let k = 40
+            let smooth = seen.indices.map { j in median(seen[max(j - k, 0) ... min(j + k, seen.count - 1)].map(\.1)) }
+            var j = 0
+            for i in height.indices {
+                while j + 1 < seen.count, abs(seen[j + 1].0 - i) <= abs(seen[j].0 - i) { j += 1 }
+                height[i] = smooth[j]
+            }
+        }
+
+        for i in readings.indices {
+            let r = readings[i], h = height[i]
+            if let p = pair(i, h - 10 ... h + 10) {
+                (ys[i], xs[i], valid[i]) = ((p.t.y + p.b.y) / 2, (p.t.edge + p.b.edge) / 2, true)
+                continue
+            }
+            if r.confidence >= sure { continue }
+            let one = r.edges.map { (y: $0.y + ($0.isTop ? h : -h) / 2, x: $0.edge) }
+                .min { abs($0.y - expected[i]) < abs($1.y - expected[i]) }
+            if let one, abs(one.y - expected[i]) < reach {
+                (ys[i], xs[i], valid[i]) = (one.y, one.x, true)
+            } else {
+                valid[i] = valid[i] && abs(r.centre - expected[i]) < reach
+            }
+        }
+        return (ys, xs, valid)
     }
 }
 
@@ -425,20 +547,21 @@ public func analyseGeometry(_ source: FrameSource, converter: ScanConverter,
 
     let tracker = SprocketTracker(spr, height: source.height, width: source.width)
     let acc = EdgeAccumulator(height: source.height, width: source.width, sprocket: spr)
-    var ys: [Double] = [], xs: [Double] = [], valid: [Bool] = []
+    var readings: [SprocketTracker.Reading] = []
     let reader = try source.reader(from: 0)
     while let (i, pb) = reader.next() {
         if Task.isCancelled { throw CancellationError() }
-        guard i == ys.count else { throw EngineError("frame \(ys.count) missing (got \(i))") }
+        guard i == readings.count else { throw EngineError("frame \(readings.count) missing (got \(i))") }
         let img = try converter.convert(pb)
-        let (cy, ex, q) = tracker.locate(img)
-        ys.append(cy)
-        xs.append(ex)
-        valid.append(q >= 0.5)
-        if i % 3 == 0, q > 0.6 { acc.add(img, centre: cy, edge: ex) }
+        let r = tracker.locate(img)
+        readings.append(r)
+        if i % 3 == 0, r.confidence > 0.6 { acc.add(img, centre: r.centre, edge: r.edge) }
         progress(i + 1, total)
     }
     if let e = reader.error { throw e }
+    let track = SprocketTracker.resolve(readings)
+    let ys = track.centers, xs = track.edges
+    var valid = track.valid
     let centers = cleanTrack(ys, valid: &valid, maxDev: 25)
     let edges = cleanTrack(xs, valid: &valid, maxDev: 10)
     return GeometryResult(sprocket: spr, crop: acc.crop(), centers: centers, edges: edges, valid: valid)
