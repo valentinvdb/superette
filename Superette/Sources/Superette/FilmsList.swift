@@ -37,6 +37,8 @@ struct FilmsList: View {
     let model: FilmModel
     var library: Library { model.library }
     @State private var expanded = Set<String>()
+    /// Years whose films are hidden (0: no year), kept between launches.
+    @State private var closedYears = Set(UserDefaults.standard.array(forKey: "closedYears") as? [Int] ?? [])
     /// The rows selected: ⌘-click and ⇧-click add scenes, to move several at once.
     @State private var selected = Set<SidebarSelection>()
 
@@ -57,7 +59,11 @@ struct FilmsList: View {
         let years = model.filmsByYear
         for (year, films) in years {
             // no headings when no film has a year
-            if years.count > 1 || year != nil { out.append(.year(year, films: films.count)) }
+            if years.count > 1 || year != nil {
+                let open = !closedYears.contains(year ?? 0)
+                out.append(.year(year, films: films.count, open: open))
+                if !open { continue }
+            }
             for it in films {
                 out.append(.film(it.name))
                 guard expanded.contains(it.name) else { continue }
@@ -66,6 +72,21 @@ struct FilmsList: View {
         }
         return out
     }
+
+    func setYear(_ year: Int?, open: Bool) {
+        guard closedYears.contains(year ?? 0) == open else { return }
+        if open { closedYears.remove(year ?? 0) } else { closedYears.insert(year ?? 0) }
+        UserDefaults.standard.set(closedYears.sorted(), forKey: "closedYears")
+    }
+
+    /// The film on screen and its year: when either changes, the year opens (not at each scene:
+    /// a year closed while its film plays stays closed).
+    struct FilmShown: Equatable {
+        var name: String
+        var year: Int?
+    }
+
+    var filmShown: FilmShown? { model.outputFilm.map { FilmShown(name: $0, year: model.organiser().year(of: $0)) } }
 
     func expandedBinding(_ name: String) -> Binding<Bool> {
         Binding(get: { expanded.contains(name) }, set: { if $0 { expanded.insert(name) } else { expanded.remove(name) } })
@@ -228,6 +249,7 @@ struct FilmsList: View {
                 SidebarTable(model: model, rows: rows, selected: selected, expanded: expanded,
                              setSelected: { sel, shown in select(sel, shown: shown) },
                              toggle: { name in if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) } },
+                             toggleYear: { setYear($0, open: closedYears.contains($0 ?? 0)) },
                              menu: { row, sel in menu(for: row, selection: sel) },
                              drop: { scenes, from, film, before, copy in drop(scenes, from: from, into: film, before: before, copy: copy) },
                              leaveOut: { model.toggleLeftOut($0) },
@@ -240,6 +262,10 @@ struct FilmsList: View {
                         let row = SidebarSelection.scene(s, in: model.outputFilm ?? s.film)
                         if !selected.contains(row) { selected = [row] }
                     }
+                }
+                .onChange(of: filmShown, initial: true) { if let f = filmShown { setYear(f.year, open: true) } }
+                .onChange(of: model.renameRequest) {  // a new film, to be named in the list
+                    if let n = model.renameRequest { setYear(model.organiser().year(of: n), open: true) }
                 }
                 .onChange(of: expanded, initial: true) { library.requestSceneThumbs(scansShown) }
                 .onChange(of: library.organiserVersion) { library.requestSceneThumbs(scansShown) }

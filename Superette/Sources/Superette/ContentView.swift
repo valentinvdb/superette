@@ -569,7 +569,7 @@ struct Inspector: View {
 }
 
 /// A collapsible group of adjustments, as in Photos: a header with its icon and title,
-/// a revert arrow while it is changed and an AUTO badge while it is left to the automatic correction.
+/// a revert arrow while it is changed and an AUTO button, lit while it is left to the automatic correction (both go back to it).
 struct AdjustGroup<Content: View>: View {
     let title: String
     let icon: String
@@ -598,30 +598,37 @@ struct AdjustGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .frame(width: 12)
-                Image(systemName: icon).foregroundStyle(.secondary).frame(width: 20)
-                Text(title).font(.title3)
-                Spacer()
+                // only this part opens and closes the group, not the buttons beside it (also when they do nothing)
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 12)
+                    Image(systemName: icon).foregroundStyle(.secondary).frame(width: 20)
+                    Text(title).font(.title3)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } }
                 if let reset {
                     Button { reset() } label: { Image(systemName: "arrow.uturn.backward") }
                         .buttonStyle(.borderless)
                         .foregroundStyle(adjusted ? .primary : .tertiary)
                         .disabled(!adjusted)
                         .help("Back to automatic")
-                    Text("AUTO")
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .foregroundStyle(adjusted ? Color.secondary : Color.primary)
-                        .background(Capsule().fill(adjusted ? Color.clear : Color.primary.opacity(0.12)))
-                        .overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
-                        .help(adjusted ? "Changed by hand" : "Left to the automatic correction")
+                    Button { if adjusted { reset() } } label: {
+                        Text("AUTO")
+                            .font(.system(size: 9, weight: .semibold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .foregroundStyle(adjusted ? Color.secondary : Color.primary)
+                            .background(Capsule().fill(adjusted ? Color.clear : Color.primary.opacity(0.12)))
+                            .overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(adjusted ? "Changed by hand: click to go back to automatic" : "Automatic")
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } }
             if open {
                 VStack(alignment: .leading, spacing: 6) { content }
                     .padding(.leading, 20)

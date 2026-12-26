@@ -5,7 +5,7 @@ import SwiftUI
 /// One line of the sidebar: a year above its films, a film, or one of its scenes when its drawer is open.
 enum SidebarRow: Hashable {
     /// nil: the films without a year.
-    case year(Int?, films: Int)
+    case year(Int?, films: Int, open: Bool)
     case film(String)
     case scene(SceneID, home: String, number: Int)
 
@@ -44,6 +44,7 @@ struct SidebarTable: NSViewRepresentable {
     let expanded: Set<String>
     var setSelected: (Set<SidebarSelection>, SidebarSelection?) -> Void
     var toggle: (String) -> Void
+    var toggleYear: (Int?) -> Void
     var menu: (SidebarRow, Set<SidebarSelection>) -> [MenuEntry]
     /// Scenes dropped: where each was listed, the film they go to, before which scene, and whether as copies (⌥).
     var drop: ([SceneID], [SceneID: String], String, SceneID?, Bool) -> Bool
@@ -102,6 +103,8 @@ struct SidebarTable: NSViewRepresentable {
         private var rows: [SidebarRow] = []
         private var syncing = false
         private var dragging = false
+        /// The year just opened or closed.
+        private var toggled: Int??
         private var shownExpanded: Set<String> = []
 
         func update() {
@@ -111,6 +114,11 @@ struct SidebarTable: NSViewRepresentable {
             if !dragging, editor == nil, rows != parent.rows {
                 rows = parent.rows
                 table.reloadData()
+                // closed from its place at the top of the list, a year would be out of view
+                if let y = toggled, let i = rows.firstIndex(where: { if case .year(y, _, _) = $0 { true } else { false } }) {
+                    table.scrollRowToVisible(i)
+                }
+                toggled = nil
             } else if parent.expanded != shownExpanded {
                 for i in rows.indices { if case .film = rows[i] { refreshCell(i) } }
             }
@@ -155,8 +163,14 @@ struct SidebarTable: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             switch rows[row] {
-            case .year(let year, let films):
-                return PassThroughHostingView(row: YearRow(year: year, films: films))
+            case .year(let year, let films, let open):
+                let cell = YearCell()
+                cell.configure(view: YearRow(year: year, films: films, open: open)) { [weak self] in
+                    self?.finishEditing(commit: true)
+                    self?.toggled = .some(year)
+                    self?.parent.toggleYear(year)
+                }
+                return cell
             case .film(let name):
                 let cell = FilmCell()
                 cell.configure(view: FilmHeader(model: parent.model, name: name),
@@ -181,7 +195,9 @@ struct SidebarTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
             if proposed.count == 1, let i = proposed.first, isYear(i) {
                 let now = tableView.selectedRowIndexes
-                let next = i + ((now.first ?? -1) < i ? 1 : -1)
+                let step = (now.first ?? -1) < i ? 1 : -1
+                var next = i + step
+                while isYear(next) { next += step }
                 return NSApp.currentEvent?.type == .keyDown && rows.indices.contains(next) ? [next] : now
             }
             guard proposed.count > 1 else { return proposed }
@@ -365,7 +381,8 @@ struct SidebarTable: NSViewRepresentable {
             let kind: NSDragOperation = info.draggingSourceOperationMask == .copy ? .copy : .move
             if op == .on, row < rows.count, case .film = rows[row] { return kind }  // onto a film: at its end
             // under a year: at the end of the film above the year
-            let row = row > 0 && isYear(row - 1) ? row - 1 : row
+            var row = row
+            while row > 0, isYear(row - 1) { row -= 1 }
             tableView.setDropRow(row, dropOperation: .above)
             return film(above: row) == nil ? [] : kind
         }
@@ -453,7 +470,7 @@ final class SidebarTableView: NSTableView {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         let row = row(at: p)
-        if isYear(row) { return }
+        if isYear(row) { return }  // beside its line, which takes its own clicks
         // ⌘/⇧-clicks, and the drawer's triangle, work as usual
         if row < 0 || !isFilm(row) || !e.modifierFlags.intersection([.command, .shift]).isEmpty
             || superview.flatMap({ hitTest(convert(p, to: $0)) }) is NSButton {
@@ -553,13 +570,32 @@ final class FilmCell: NSView {
     @objc private func clicked() { onToggle() }
 }
 
+/// A year's line. It takes its clicks itself: while it is pinned at the top of the list,
+/// it isn't in the table.
+final class YearCell: NSView {
+    private var onClick: () -> Void = {}
+
+    func configure<V: View>(view: V, onClick: @escaping () -> Void) {
+        self.onClick = onClick
+        let h = PassThroughHostingView(row: view)
+        h.frame = bounds
+        h.autoresizingMask = [.width, .height]
+        addSubview(h)
+    }
+
+    override func mouseDown(with e: NSEvent) { onClick() }
+}
+
 /// A year, above its films.
 struct YearRow: View {
     let year: Int?
     let films: Int
+    let open: Bool
 
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 10)
             Text(year.map(String.init) ?? "No year").fontWeight(.semibold)
             Spacer()
             Text(films == 1 ? "1 film" : "\(films) films").foregroundStyle(.tertiary)
