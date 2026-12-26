@@ -38,6 +38,19 @@ struct OrganiserTests {
         #expect(o.films["a"]!.recipe.give == nil)
     }
 
+    @Test func anEmptiedFilmBelongsWithTheFilmThatHasMostOfIt() {
+        var o = Organiser([FilmOutline(name: "a", starts: [0, 100, 200], frames: 300),
+                           FilmOutline(name: "b", starts: [0], frames: 50),
+                           FilmOutline(name: "c", starts: [0], frames: 50)])
+        o.move(ids("a", [0]), to: "b")
+        #expect(o.hosts(of: "a").isEmpty)  // it still has scenes
+        o.move(ids("a", [100, 200]), to: "c")
+        #expect(o.hosts(of: "a") == ["c", "b"])
+        #expect(o.hosts(of: "c").isEmpty)
+        o.sendHome(SceneID(film: "a", start: 0))
+        #expect(o.hosts(of: "a").isEmpty)
+    }
+
     @Test func mergeKeepsOrderAndSurvivesASplit() {
         var o = library()
         o.move(ids("b", [50]), to: "b", before: SceneID(film: "b", start: 0))

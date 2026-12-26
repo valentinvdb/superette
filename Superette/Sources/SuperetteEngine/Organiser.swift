@@ -217,6 +217,17 @@ public struct Organiser: Sendable {
         return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
+    // MARK: films without scenes left
+
+    /// Where the scenes of film `x`'s scan went when none is left in it: the films that have them,
+    /// the one with most of them first. Empty while the film has scenes, or never had any.
+    public func hosts(of x: String) -> [String] {
+        guard let f = films[x], !f.isCollection, sequence(of: x).isEmpty else { return [] }
+        var count: [String: Int] = [:]
+        for k in f.starts.indices { count[owner(x, scene: k), default: 0] += 1 }
+        return count.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+    }
+
     // MARK: years
 
     /// The year film `x` is listed under: the one in its info, else one its title or its name starts with;

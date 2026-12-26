@@ -71,6 +71,7 @@ The window has three columns: the library, the film (picture, playback, filmstri
 Every scan in the chosen folder and its subfolders, grouped by year (click a year to close it). The year is the one in the film's details, else the one its title or file name starts with. Titles are made readable from the file names (`1986-06_Garden_pt2` is "Garden · Part 2", June 1986); the file keeps its name. Double-click a film to give it a title of its own, which its export carries too. Search by title, place, year or description, or filter by *To review* and *Not exported*.
 
 - Amber flag: scenes to review. Blue dot: no flags left, but the film isn't marked as reviewed. Tick: reviewed.
+- A film whose scenes have all gone to another one hangs under that film, smaller, with a connector (under the one with most of them, if they went to several). Click it to see its scenes there, picked in the filmstrip; *Bring Its Scenes Back* in its menu makes it a film again.
 - Scans added to the folder show up by themselves once copied (*File ▸ Look for New Scans* checks at once), and are analysed in the background, one at a time; this can be paused.
 - *Export all*, under the list, exports every film that isn't exported yet or was changed since, each one checked before it counts as exported.
 

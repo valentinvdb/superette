@@ -282,7 +282,8 @@ final class FilmModel {
     /// The films listed, by year (nil: no year known, last), in the order of their names.
     var filmsByYear: [(year: Int?, films: [Library.Item])] {
         let o = organiser()
-        return Dictionary(grouping: library.shown) { o.year(of: $0.name) }
+        // films with no scenes left are listed under the film that has them
+        return Dictionary(grouping: library.shown.filter { o.hosts(of: $0.name).isEmpty }) { o.year(of: $0.name) }
             .sorted { ($0.key ?? .max) < ($1.key ?? .max) }
             .map { (year: $0.key, films: $0.value) }
     }
@@ -468,6 +469,33 @@ final class FilmModel {
     }
 
     func sendHome(_ s: SceneID) { organise { $0.sendHome(s) } }
+
+    /// The films with no scenes left, by the film that has them (or most of them).
+    var emptiedFilms: [String: [Library.Item]] {
+        let o = organiser()
+        return library.items.reduce(into: [:]) { d, it in
+            if let h = o.hosts(of: it.name).first { d[h, default: []].append(it) }
+        }
+    }
+
+    /// Shows the scenes of an emptied film in the film they went to, picked in the filmstrip.
+    func showMoved(_ name: String) {
+        let o = organiser()
+        guard let host = o.hosts(of: name).first else { return }
+        let scenes = o.sequence(of: host).filter { $0.film == name }
+        guard let first = scenes.first else { return }
+        open(scene: first, in: host)
+        selection = Set(scenes)
+    }
+
+    /// Takes all the scenes of a film's scan back from the films they went to.
+    func bringBack(_ name: String) {
+        organise { o in
+            for start in o.films[name]?.starts ?? [] where o.owner(of: SceneID(film: name, start: start)) != name {
+                o.sendHome(SceneID(film: name, start: start))
+            }
+        }
+    }
 
     // MARK: films made of scenes
 
