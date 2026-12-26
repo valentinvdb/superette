@@ -111,7 +111,7 @@ Compare with *Before* (`B`: same framing, colour corrections off) and *Scan* (`â
 
 | Format | For | Per minute of film |
 |---|---|---|
-| *Archive* (HEVC 10-bit, the default) | keeping: no visible loss | about 180 MB |
+| *Archive* (HEVC 10-bit, the default) | keeping: no visible loss | about 100 MB |
 | *Sharing* (H.264) | plays on practically everything | about 65 MB |
 | *Small* (HEVC 10-bit) | messages; phones, computers and TVs of the last years | about 35 MB |
 | *Editing* (ProRes 422 HQ) | further work in an editor | about 950 MB |

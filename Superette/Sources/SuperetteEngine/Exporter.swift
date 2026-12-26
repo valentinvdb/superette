@@ -7,7 +7,7 @@ public enum ExportPreset: String, CaseIterable, Sendable {
     case highQuality
     /// H.264 8-bit MP4: sharing, plays everywhere.
     case compatible
-    /// HEVC 10-bit MP4, about half of that: phones, messages, recent devices.
+    /// HEVC 10-bit MP4, a third of that: phones, messages, recent devices.
     case small
     /// ProRes 422 HQ MOV: further editing; large.
     case master
@@ -56,11 +56,11 @@ public enum ExportPreset: String, CaseIterable, Sendable {
 
     /// Constant quality (0...1) instead of a bitrate: grainy film gets the data it needs, clean film
     /// stays small. Measured against ProRes on five films (1700x1200, 18 fps; average Mbit/s, VMAF average
-    /// and worst film): archive 24, 99.8/99.8; sharing 8.4, 96.6/94.1; small 4.5, 91.7/86.5. At the same
+    /// and worst film): archive 13, 99.5/98.6; sharing 8.4, 96.6/94.1; small 4.5, 91.7/86.5. At the same
     /// sizes a fixed bitrate gave the worst films far less (small: 75.5/59.9).
     var quality: Double? {
         switch self {
-        case .highQuality: 0.75
+        case .highQuality: 0.65
         case .compatible: 0.65
         case .small: 0.5
         case .master: nil
