@@ -246,7 +246,7 @@ struct FilmName: View {
 
     var body: some View {
         if renaming == name {
-            TextField("Name", text: $text, prompt: Text(FilmTitle(fileName: name).title))
+            TextField("Name", text: $text, prompt: Text(model.automaticTitle(name)))
                 .textFieldStyle(.roundedBorder)
                 .focused($typing)
                 .onSubmit { finish() }
@@ -267,7 +267,7 @@ struct FilmName: View {
         let new = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard new != model.displayTitle(name) else { return }
         // what the file name says anyway: no name of its own
-        model.rename(name, to: new == FilmTitle(fileName: name).title ? "" : new)
+        model.rename(name, to: new == model.automaticTitle(name) ? "" : new)
     }
 }
 

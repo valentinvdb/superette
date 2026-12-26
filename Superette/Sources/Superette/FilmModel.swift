@@ -488,6 +488,19 @@ final class FilmModel {
         selection = Set(scenes)
     }
 
+    /// Puts new parts of a film ("…_pt2") with its first one. Not an undo step, since the user
+    /// didn't do it: *Bring Its Scenes Back* takes a part out for good.
+    func joinParts() {
+        let old = organiser()
+        var new = old
+        new.joinParts(waiting: Set(library.items.filter {
+            if case .failed = $0.progress { return false }
+            return $0.outline == nil
+        }.map(\.name)))
+        let changes = new.changes(from: old)
+        if !changes.isEmpty { restore(Snapshot(recipes: changes)) }
+    }
+
     /// Takes all the scenes of a film's scan back from the films they went to.
     func bringBack(_ name: String) {
         organise { o in
@@ -1146,14 +1159,14 @@ final class FilmModel {
         exportProgress = 0
         exportMessage = "Exporting \(url.lastPathComponent)…"
         let preset = exportPreset, rate = exportRate, o = organiser()
-        let recipe = o.films[name]?.recipe ?? Recipe()
+        let recipe = o.films[name]?.recipe ?? Recipe(), title = o.title(of: name)
         exportTask = Task.detached(priority: .utility) {
             do {
                 // own renderers with the settings as they are now: edits during export don't leak into them
                 await self.library.finishReplans()
                 let (segs, size, fps) = try await Exporter.segments(of: name, organiser: o)
                 let r = try await Exporter.export(segments: segs, size: size, to: url, preset: preset, fps: fps, outputFPS: rate,
-                                                  info: FilmInfo(recipe: recipe, name: name)) { done, total in
+                                                  info: FilmInfo(recipe: recipe, name: title.isEmpty ? name : title)) { done, total in
                     Task { @MainActor in self.exportProgress = Double(done) / Double(total) }
                 }
                 try? ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: o.exportHash(name)).save(forPlan: planURL)
@@ -1182,7 +1195,7 @@ final class FilmModel {
     func defaultExportURL() -> URL? {
         guard let name = outputFilm, let planURL = outputPlanURL else { return nil }
         let fps = name == openName ? self.fps : organiser().fps(of: name)
-        let title = organiser().films[name]?.recipe.infoText("title")
+        let title = organiser().title(of: name)
         return FilmFiles(plan: planURL).output(fps: exportRate ?? fps, ext: exportPreset.fileExtension, title: title)
     }
 

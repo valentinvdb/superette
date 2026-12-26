@@ -516,10 +516,11 @@ final class Library {
                 await finishReplans()
                 let work = Task.detached(priority: .utility) { () throws -> Void in
                     let recipe = organiser.films[files.name]?.recipe ?? Recipe()
+                    let title = organiser.title(of: files.name)
                     let (segs, size, fps) = try await Exporter.segments(of: files.name, organiser: organiser)
-                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension, title: recipe.infoText("title"))
+                    let out = files.output(fps: rate ?? fps, ext: preset.fileExtension, title: title)
                     let r = try await Exporter.export(segments: segs, size: size, to: out, preset: preset, fps: fps, outputFPS: rate,
-                                                      info: FilmInfo(recipe: recipe, name: files.name)) { d, total in
+                                                      info: FilmInfo(recipe: recipe, name: title.isEmpty ? files.name : title)) { d, total in
                         Task { @MainActor in self.batchProgress = (n + 1, films.count, Double(d) / Double(total)) }
                     }
                     try ExportRecord(result: r, preset: preset, fps: fps, outputFPS: rate, hash: organiser.exportHash(files.name))

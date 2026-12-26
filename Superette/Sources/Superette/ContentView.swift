@@ -39,6 +39,8 @@ struct ContentView: View {
         }
         .onChange(of: columns) { if !model.focusMode { showSidebar = columns != .detailOnly } }
         .onAppear { columns = showSidebar ? .all : .detailOnly }
+        // a film was analysed: it may be a part of another
+        .onChange(of: model.library.items.filter { $0.outline != nil }.map(\.name), initial: true) { model.joinParts() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .json]) { result in
             if case .success(let url) = result { model.open(url) }
         }

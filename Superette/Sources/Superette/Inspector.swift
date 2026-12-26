@@ -456,7 +456,7 @@ struct FilmInfoSection: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
             GridRow {
                 Text("Title").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-                TextField("Title", text: $title, prompt: Text(FilmTitle(fileName: name).title)).onSubmit(save)
+                TextField("Title", text: $title, prompt: Text(model.automaticTitle(name))).onSubmit(save)
             }
             GridRow {
                 Text("Year").foregroundStyle(.secondary)

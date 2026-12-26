@@ -181,6 +181,8 @@ public struct Recipe: Codable, Sendable, Equatable {
     public var names: [String: String]?
     /// The film has been looked through (a mark for the user; it changes nothing in the film).
     public var reviewed: Bool?
+    /// One part of a film ("…_pt2") that was put with the others once: it isn't again, so it can be taken out.
+    public var joined: Bool?
 
     /// `framing` as a value (unknown ones count as wide).
     public var framingMode: Framing {
@@ -243,6 +245,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         if r.give?.isEmpty == true { r.give = nil }
         if r.names?.isEmpty == true { r.names = nil }
         if r.reviewed == false { r.reviewed = nil }
+        if r.joined == false { r.joined = nil }
         if r.framing == Framing.wide.rawValue { r.framing = nil }
         return r
     }
@@ -258,6 +261,7 @@ public struct Recipe: Codable, Sendable, Equatable {
     private func hash(keepingDismissals: Bool) -> String {
         var r = normalized()
         r.reviewed = nil
+        r.joined = nil
         // normal was the default once and wide was written out: hashed that way still, so that
         // films exported before count as changed when their framing is another one now
         r.framing = framingMode == .normal ? nil : framingMode.rawValue

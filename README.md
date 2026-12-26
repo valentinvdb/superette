@@ -53,7 +53,7 @@ Everything you change in the app is kept in a recipe next to the film's other fi
 | `remove` | `[first, last]` frame ranges to leave out as well |
 | `info` | title, year, place, description: written into the exported file |
 
-The app also writes `order`, `give`, `names` and `reviewed` (scene order, scenes moved between films, scene names, the review mark).
+The app also writes `order`, `give`, `names`, `reviewed` and `joined` (scene order, scenes moved between films, scene names, the review mark, and that a part was put with the others once).
 
 ## The app
 
@@ -72,6 +72,7 @@ Every scan in the chosen folder and its subfolders, grouped by year (click a yea
 
 - Amber flag: scenes to review. Blue dot: no flags left, but the film isn't marked as reviewed. Tick: reviewed.
 - A film whose scenes have all gone to another one hangs under that film, smaller, with a connector (under the one with most of them, if they went to several). Click it to see its scenes there, picked in the filmstrip; *Bring Its Scenes Back* in its menu makes it a film again.
+- Parts of one film, with file names that differ only by `pt1`, `pt2`… (or `part 1`…), are put together in the first one by themselves once they are analysed, in the order of their numbers. The film's name leaves the part out, also in its export. A part you bring back stays apart, and parts whose scenes you moved yourself are left as they are.
 - Scans added to the folder show up by themselves once copied (*File ▸ Look for New Scans* checks at once), and are analysed in the background, one at a time; this can be paused.
 - *Export all*, under the list, exports every film that isn't exported yet or was changed since, each one checked before it counts as exported.
 

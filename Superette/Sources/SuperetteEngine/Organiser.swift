@@ -228,6 +228,44 @@ public struct Organiser: Sendable {
         return count.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
     }
 
+    // MARK: parts of one film
+
+    /// Puts the parts of a film ("…_pt1", "…_pt2"), one scan each, together in the first one, in
+    /// the order of their numbers. Each part once, and only while its scenes are all its own:
+    /// what the user did with them stays.
+    /// `waiting`: scans that aren't analysed yet; a film whose first part is one waits for it.
+    public mutating func joinParts(waiting: Set<String> = []) {
+        var groups: [String: [(name: String, number: Int)]] = [:]
+        for name in Set(films.values.filter { !$0.isCollection }.map(\.name)).union(waiting) {
+            if let p = FilmTitle.part(of: name) { groups[p.base.lowercased(), default: []].append((name, p.number)) }
+        }
+        for (_, unsorted) in groups.sorted(by: { $0.key < $1.key }) {
+            let parts = unsorted.sorted { ($0.number, $0.name) < ($1.number, $1.name) }
+            // twice the same number: no telling which is meant
+            guard parts.count > 1, Set(parts.map(\.number)).count == parts.count, films[parts[0].name] != nil else { continue }
+            // the first part, or the one the user put it in
+            let first = hosts(of: parts[0].name).first ?? parts[0].name
+            guard parts.contains(where: { $0.name == first }) else { continue }
+            let number = Dictionary(uniqueKeysWithValues: parts.map { ($0.name, $0.number) })
+            for p in parts where p.name != first {
+                guard let r = films[p.name]?.recipe, r.joined != true, r.give?.isEmpty != false else { continue }
+                let scenes = sequence(of: p.name)
+                let next = sequence(of: first).first { (number[$0.film] ?? 0) > p.number }
+                move(scenes, to: first, before: next, from: Dictionary(scenes.map { ($0, p.name) }, uniquingKeysWith: { a, _ in a }))
+                films[p.name]!.recipe.joined = true
+                if r.reviewed != true { films[first]!.recipe.reviewed = nil }  // there is more to look through
+            }
+        }
+    }
+
+    /// The film's own title; for parts put together without one, their name without the part ("1986-06_Garden"). Else "".
+    public func title(of x: String) -> String {
+        let own = films[x]?.recipe.infoText("title") ?? ""
+        guard own.isEmpty, let p = FilmTitle.part(of: x) else { return own }
+        let joined = sequence(of: x).contains { $0.film != x && FilmTitle.part(of: $0.film)?.base.lowercased() == p.base.lowercased() }
+        return joined ? p.base : ""
+    }
+
     // MARK: years
 
     /// The year film `x` is listed under: the one in its info, else one its title or its name starts with;
@@ -327,6 +365,8 @@ public struct Organiser: Sendable {
         let r = f.range(k)
         var give = (f.recipe.give ?? [:]).filter { !(Int($0.key).map(r.contains) ?? false) }
         if x != s.film { give[String(f.anchor(k))] = x }
+        // taken back from the other parts: it stays apart
+        if give.isEmpty, f.recipe.give?.isEmpty == false, FilmTitle.part(of: s.film) != nil { films[s.film]!.recipe.joined = true }
         films[s.film]!.recipe.give = give.isEmpty ? nil : give
         index()
     }

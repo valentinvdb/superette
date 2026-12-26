@@ -35,6 +35,14 @@ public struct FilmTitle: Equatable, Sendable {
         if t.isEmpty { title = date ?? name }
     }
 
+    /// The part a file name says it is: "1986-06_Garden_pt2" is part 2 of "1986-06_Garden".
+    /// The film's other parts have the same `base` (but for its case).
+    public static func part(of name: String) -> (base: String, number: Int)? {
+        guard let r = name.range(of: #"[ _,-]+(pt|part)\.?[ _]?\d+$"#, options: [.regularExpression, .caseInsensitive]),
+              r.lowerBound > name.startIndex, let n = Int(name[r].filter(\.isNumber)) else { return nil }
+        return (String(name[..<r.lowerBound]), n)
+    }
+
     /// Two digits after `sign`, not followed by another digit.
     private static func number(after sign: Character, in s: Substring, _ range: ClosedRange<Int>) -> Int? {
         guard s.first == sign else { return nil }

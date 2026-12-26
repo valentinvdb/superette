@@ -51,6 +51,87 @@ struct OrganiserTests {
         #expect(o.hosts(of: "a").isEmpty)
     }
 
+    // MARK: parts of one film
+
+    func parts(_ names: [String]) -> Organiser { Organiser(names.map { FilmOutline(name: $0, starts: [0, 50], frames: 100) }) }
+
+    @Test func partsAreFoundInFileNames() {
+        #expect(FilmTitle.part(of: "1986-06_Garden_pt2")! == ("1986-06_Garden", 2))
+        #expect(FilmTitle.part(of: "Garden Part 10")! == ("Garden", 10))
+        for n in ["Garden", "Garden_2", "pt2", "Script2", "1986-06"] { #expect(FilmTitle.part(of: n) == nil) }
+    }
+
+    @Test func partsJoinInOrderOfTheirNumbers() {
+        var o = parts(["G_pt10", "G_pt2", "G_pt1", "H_pt1", "1986_G_pt3", "G"])
+        o.joinParts()
+        #expect(o.sequence(of: "G_pt1") == ids("G_pt1", [0, 50]) + ids("G_pt2", [0, 50]) + ids("G_pt10", [0, 50]))
+        #expect(o.sequence(of: "H_pt1").count == 2)
+        #expect(o.sequence(of: "1986_G_pt3").count == 2)
+        #expect(o.sequence(of: "G").count == 2)
+        #expect(o.title(of: "G_pt1") == "G")
+        #expect(o.title(of: "H_pt1") == "")
+    }
+
+    @Test func partsWaitForTheFirstAndLaterOnesFindTheirPlace() {
+        var o = parts(["G_pt3", "G_pt4"])
+        o.joinParts(waiting: ["G_pt1"])
+        #expect(o.sequence(of: "G_pt3").count == 2)
+        o = parts(["G_pt1", "G_pt3"])
+        o.joinParts(waiting: ["G_pt2"])
+        #expect(o.sequence(of: "G_pt1").count == 4)
+        // the second one, analysed later, goes between them
+        o = Organiser(Array(o.films.values) + [FilmOutline(name: "G_pt2", starts: [0], frames: 50)])
+        o.joinParts()
+        #expect(o.sequence(of: "G_pt1").map(\.film) == ["G_pt1", "G_pt1", "G_pt2", "G_pt3", "G_pt3"])
+    }
+
+    @Test func partsTakenOutStayOut() {
+        var o = parts(["G_pt1", "G_pt2"])
+        o.joinParts()
+        for s in ids("G_pt2", [0, 50]) { o.sendHome(s) }
+        o.joinParts()
+        #expect(o.sequence(of: "G_pt2") == ids("G_pt2", [0, 50]))
+        #expect(o.title(of: "G_pt1") == "")
+        // also when they were put together by hand
+        o = parts(["G_pt1", "G_pt2"])
+        o.merge("G_pt2", into: "G_pt1")
+        for s in ids("G_pt2", [0, 50]) { o.sendHome(s) }
+        o.joinParts()
+        #expect(o.sequence(of: "G_pt2").count == 2)
+    }
+
+    @Test func partsTheUserOrganisedStayAsTheyAre() {
+        var o = parts(["G_pt1", "G_pt2", "Trip"])
+        o.move(ids("G_pt2", [0]), to: "Trip")
+        var after = o
+        after.joinParts()
+        #expect(after.changes(from: o).isEmpty)
+        // all merged by hand already: nothing to do
+        o = parts(["G_pt1", "G_pt2"])
+        o.merge("G_pt1", into: "G_pt2")
+        after = o
+        after.joinParts()
+        #expect(after.changes(from: o).isEmpty)
+        // the first part is in another film: the others don't follow
+        o = parts(["G_pt1", "G_pt2", "Trip"])
+        o.merge("G_pt1", into: "Trip")
+        after = o
+        after.joinParts()
+        #expect(after.changes(from: o).isEmpty)
+    }
+
+    @Test func joiningMarksTheFilmToReviewAgainButIsNoChangeOfThePart() {
+        var o = parts(["G_pt1", "G_pt2"])
+        var r = Recipe()
+        r.reviewed = true
+        o = Organiser([FilmOutline(name: "G_pt1", starts: [0], frames: 50, recipe: r), o.films["G_pt2"]!])
+        o.joinParts()
+        #expect(o.films["G_pt1"]!.recipe.reviewed == nil)
+        var j = Recipe()
+        j.joined = true
+        #expect(j.contentHash == Recipe().contentHash)
+    }
+
     @Test func mergeKeepsOrderAndSurvivesASplit() {
         var o = library()
         o.move(ids("b", [50]), to: "b", before: SceneID(film: "b", start: 0))

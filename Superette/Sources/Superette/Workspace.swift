@@ -34,7 +34,14 @@ extension FilmModel {
     /// The film's name for people: the one the user gave it, else what its file name says.
     func displayTitle(_ name: String) -> String {
         let t = title(of: name)
-        return t.isEmpty ? FilmTitle(fileName: name).title : t
+        return t.isEmpty ? automaticTitle(name) : t
+    }
+
+    /// What the file name says, without the part number when the parts are together.
+    func automaticTitle(_ name: String) -> String {
+        let o = organiser()
+        let joined = title(of: name).isEmpty ? o.title(of: name) : ""
+        return FilmTitle(fileName: joined.isEmpty ? name : joined).title
     }
 
     /// When it was filmed, as far as is known ("June 1986").
